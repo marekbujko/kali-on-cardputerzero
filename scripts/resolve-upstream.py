@@ -15,7 +15,6 @@ import argparse
 import copy
 import gzip
 import hashlib
-import importlib.util
 import json
 import lzma
 import os
@@ -376,31 +375,6 @@ def validate_deb_file(
                 if not any(a in avail for a in alts):
                     return False, f"Depends on {' | '.join(alts)} not yet in APT"
     return True, "ok"
-
-
-def load_launcher_patcher(script_dir: Path):
-    spec = importlib.util.spec_from_file_location(
-        "configure_kali_launcher", script_dir / "configure-kali-launcher.py"
-    )
-    mod = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
-    spec.loader.exec_module(mod)
-    return mod.patch_applaunch_elf64
-
-
-def dry_run_applaunch_patch(deb_path: Path, script_dir: Path) -> tuple[bool, str]:
-    patch_fn = load_launcher_patcher(script_dir)
-    with tempfile.TemporaryDirectory() as td:
-        tdir = Path(td)
-        subprocess.check_call(["dpkg-deb", "-x", str(deb_path), str(tdir)])
-        elf = tdir / "usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch"
-        if not elf.exists():
-            return False, "M5CardputerZero-APPLaunch binary missing in package"
-        try:
-            patch_fn(elf)
-            return True, "ok"
-        except Exception as e:
-            return False, str(e)
 
 
 def detect_camera_libcamera_pkg(camera_deb: Path, rpi_pkgs: dict[str, dict]) -> str:
@@ -775,12 +749,6 @@ def cmd_resolve(args: argparse.Namespace) -> int:
                         )
                         if not ok_deb:
                             raise RuntimeError(reason)
-                        if slug == "launcher":
-                            ok_patch, patch_reason = dry_run_applaunch_patch(tmp_cand, script_dir)
-                            if not ok_patch:
-                                raise RuntimeError(
-                                    f"APPLaunch sort comparator patch incompatible ({patch_reason})"
-                                )
                         chosen_deb = tmp_cand
                         chosen_meta = {
                             "tag": c_tag,
@@ -896,6 +864,44 @@ def cmd_resolve_camera(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_resolve_launcher(args: argparse.Namespace) -> int:
+    lock_path = Path(args.lock_file).resolve()
+    cache_dir = Path(args.cache_dir).resolve()
+    rlock_path = lock_path.parent / "work/resolved-lock.json"
+    if rlock_path.exists() and rlock_path.stat().st_mtime >= lock_path.stat().st_mtime:
+        lock = json.loads(rlock_path.read_text(encoding="utf-8"))
+    else:
+        lock = json.loads(lock_path.read_text(encoding="utf-8"))
+
+    for sub in ("apps/active", "apps/locked"):
+        (cache_dir / sub).mkdir(parents=True, exist_ok=True)
+
+    launcher_app = next((a for a in lock["apps"] if a["slug"] == "launcher"), None)
+    if not launcher_app:
+        raise RuntimeError("launcher entry missing from upstream.lock.json")
+
+    locked_info = launcher_app["locked"]
+    locked_deb = cache_dir / "apps/locked" / locked_info["filename"]
+    try:
+        download_file(locked_info["url"], locked_deb, locked_info["sha256"])
+    except Exception:
+        alt = load_m5_apt_index().get(launcher_app["pkg_name"])
+        if not alt:
+            raise
+        locked_deb = cache_dir / "apps/locked" / Path(alt["Filename"]).name
+        download_file(f"{alt['BaseURL']}/{alt['Filename']}", locked_deb, alt["SHA256"])
+
+    active_deb = cache_dir / "apps/active" / locked_deb.name
+    for stale in (cache_dir / "apps/active").glob("applaunch_*_arm64.deb"):
+        if stale.name != locked_deb.name:
+            stale.unlink(missing_ok=True)
+    if not active_deb.exists() or sha256_file(active_deb) != sha256_file(locked_deb):
+        shutil.copy2(locked_deb, active_deb)
+
+    ok(f"M5 APPLaunch ready ({active_deb.name})")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -910,6 +916,10 @@ def main() -> int:
     p_cam.add_argument("--lock-file", required=True)
     p_cam.add_argument("--cache-dir", required=True)
 
+    p_lch = sub.add_parser("resolve-launcher")
+    p_lch.add_argument("--lock-file", required=True)
+    p_lch.add_argument("--cache-dir", required=True)
+
     p_fb = sub.add_parser("record-fallback")
     p_fb.add_argument("--lock-file", required=True)
     p_fb.add_argument("--work-dir", required=True)
@@ -921,6 +931,8 @@ def main() -> int:
         return cmd_resolve(ns)
     if ns.cmd == "resolve-camera":
         return cmd_resolve_camera(ns)
+    if ns.cmd == "resolve-launcher":
+        return cmd_resolve_launcher(ns)
     return cmd_record_fallback(ns)
 
 

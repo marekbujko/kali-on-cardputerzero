@@ -89,12 +89,12 @@
       "repos": [
         "CardputerZero/launcher"
       ],
-      "asset_regex": "^applaunch_.+_arm64\\.deb$",
+      "asset_regex": "^applaunch_[0-9].+-m5stack1_arm64\\.deb$",
       "locked": {
-        "tag": "launcher-v0.6.105",
-        "filename": "applaunch_0.6.105-m5stack1_arm64.deb",
-        "url": "https://github.com/CardputerZero/launcher/releases/download/launcher-v0.6.105/applaunch_0.6.105-m5stack1_arm64.deb",
-        "sha256": "a38cffde9cb4d60f4ff2d6c95323c64f66cc705fdf315b0550e123ca7b5a9544"
+        "tag": "launcher-v0.6.111",
+        "filename": "applaunch_0.6.111-m5stack1_arm64.deb",
+        "url": "https://github.com/CardputerZero/launcher/releases/download/launcher-v0.6.111/applaunch_0.6.111-m5stack1_arm64.deb",
+        "sha256": "8b1097120bd1abb3e264674e5f25a7bc715a2495ecd2cc008002b6dcc277c2b2"
       }
     },
     {
