@@ -8,7 +8,7 @@ Cyberdeck Edition brings together the best of three worlds: **[Kali Linux](https
 
 **Why this exists:** While looking forward to Flipper One, pairing its handheld UI ideas with full Kali Linux on the CardputerZero hardware I already carry turned out to be a magical combination, turning three separate ecosystems into one pocket cyberdeck.
 
-Instead of treating the 1.9" SPI screen as a secondary status display, the image boots straight into a native **`320x170` RGB565 DRM/KMS shell (`czctl`)** built with [Slint](https://github.com/slint-ui/slint). It pairs `czctl` with a built-in **`:8899` Browser Web KVM**, **12 hosted Wayland offensive and hardware apps**, a **[ProFont](https://tobiasjung.name/profont/) multi-zoom terminal (`cz-term`)**, and a **composite USB-C OTG Arsenal**, while keeping full M5Stack hardware and Cap support, optional [`APPLaunch`](https://github.com/CardputerZero/launcher) switching, and an on-demand HDMI LXDE desktop within ~118 MiB idle RAM.
+Instead of treating the 1.9" SPI screen as a secondary status display, the image boots straight into a native **`320x170` RGB565 DRM/KMS shell (`czctl`)** built with [Slint](https://github.com/slint-ui/slint). It pairs `czctl` with a built-in **`:8899` Browser Web KVM**, **12 hosted Wayland offensive and hardware apps**, a **[ProFont](https://tobiasjung.name/profont/) multi-zoom terminal (`cz-term`)**, and a **composite USB-C OTG Arsenal**, while keeping full M5Stack hardware and Cap support, the stock **[`APPLaunch`](https://github.com/CardputerZero/launcher) M5 Launcher** (`Menu -> M5 Launcher`) for running M5 AppStore and community apps whenever you want, and an on-demand HDMI LXDE desktop within ~105-118 MiB idle RAM.
 
 <p align="center">
   <img src="docs/media/czctl-demo.gif" width="662" alt="Animated walkthrough of Kali Linux Cyberdeck Edition on CardputerZero" />
@@ -34,13 +34,25 @@ Instead of treating the 1.9" SPI screen as a secondary status display, the image
 - **Hostile-Network Stealth Mode (`cz-stealth`)**: one toggle in `Network -> Stealth mode` (or `sudo cz-stealth on`) silently drops incoming traffic and pings on Wi-Fi and Ethernet while keeping outgoing recon tools and the USB-C `10.55.0.1` management link working, randomizes your MAC address per connection, and never leaks your device hostname over DHCP.
 - **12 Hosted Wayland Apps + `~/Apps` Extensibility**: isolated headless [`sway`](https://github.com/swaywm/sway) micro-compositor hosting `USB Arsenal`, `Wi-Fi Recon`, `Bluetooth & BLE`, `IR Arsenal`, `Net Matrix`, `LAN Recon`, `Packet Capture`, `System Monitor`, `Voice Recorder`, `Internet Radio`, `Disk Benchmark`, and `BT/USB HID Pad`.
 - **Composite USB-C OTG Arsenal**: run non-routing `usb0` Ethernet (`10.55.0.1/24`, keeping your laptop's Wi-Fi internet intact) *simultaneously* alongside DuckyScript BadUSB HID injection (`cz-badusb`), [`uMTP-Responder`](https://github.com/Viveris/uMTP-Responder) (`umtprd`) `/home/kali` file sharing, read-only bootable `.iso` drives, or read-write FAT32 loot `.img` drives.
-- **Full CardputerZero Hardware & Dual-UI Coexistence**: `IMX219` CSI camera (Raspberry Pi [`libcamera`](https://github.com/raspberrypi/libcamera) `0.7` ISP), `ES8389` [PipeWire](https://pipewire.org/) audio, `GPIO12/13` IR TX/RX, `BQ27220` fuel gauge, `RX8130CE` RTC, `BMI270`+`BMM150` IMU, `M5IOE1` 5V Grove/EXT rails, 14-pin `SX1262` LoRa/GNSS and `CC1101`/NFC Caps, plus one-command switching (`cz-ui-mode`) to M5's stock `APPLaunch` carousel or hotplug HDMI LXDE.
+- **Full CardputerZero Hardware & Stock M5 Launcher**: `IMX219` CSI camera (Raspberry Pi [`libcamera`](https://github.com/raspberrypi/libcamera) ISP), `ES8389` [PipeWire](https://pipewire.org/) audio, `GPIO12/13` IR TX/RX, `BQ27220` fuel gauge, `RX8130CE` RTC, `BMI270`+`BMM150` IMU, `M5IOE1` 5V Grove/EXT rails, 14-pin `SX1262` LoRa/GNSS and `CC1101`/NFC Caps, on-demand HDMI LXDE, and stock M5 `APPLaunch` (`Menu -> M5 Launcher`) so you can try M5 AppStore apps anytime without wasting battery in the background when closed.
 
 ---
 
 ## Quick Start
 
-### Flash Prebuilt Image
+### Option A — Install Right on Stock CardputerZero OS (No PC Needed)
+
+If your device is already running Stock CardputerZero OS, you can install **Kali Cyberdeck** over Wi-Fi with no computer or SD card reader. You can **keep Stock OS and Dual-Boot** (32 GB+ microSD recommended, with one-button OS switching and easy removal later) or **replace Stock OS completely** (16 GB+ microSD):
+
+1. **From the CardputerZero AppStore**: open **`STORE`**, press **`5`** (*Share Code*), enter **`KALI`**, and press **`Enter`**.
+2. **Or from the built-in `CLI` app**:
+   ```bash
+   curl -fsSLO https://github.com/on-my-machine-works/kali-on-cardputerzero/releases/latest/download/kali-cyberdeck-installer-arm64.deb
+   sudo apt install ./kali-cyberdeck-installer-arm64.deb
+   ```
+3. Open **`Kali Cyberdeck`** from the launcher and pick **Dual-Boot** or **Full Replace** (downloads resume automatically if Wi-Fi drops, and offline `.img.xz` files also work — see [`kali-cyberdeck-installer/README.md`](kali-cyberdeck-installer/README.md)).
+
+### Option B — Flash Prebuilt Image from a PC
 
 1. Download `kali-cardputerzero-arm64.img.xz` (~1.1 GiB) and `kali-cardputerzero-arm64.img.xz.sha256` from the latest GitHub Release (linked in the `release` badge above).
 2. Write the image to a 16 GB+ microSD card:
@@ -162,11 +174,13 @@ You do not need to clone this repository or re-flash your microSD card to update
 - **Cardputer HW**:
   - Live controls for `Audio Volume`, `LCD Backlight`, `LCD Timeout` (synced with `~/.config/cardputerzero/config.json`), `USB OTG Gadget`, `HDMI Desktop`, `EXT 5V Rail`, `Grove 5V Out`, `Grove Pin Mode`, `USB-C OTG Mux`, and `14P Cap UART` (`cz-cap-uart on|off|status` to switch `/dev/ttyS0` between 14-pin serial Cap mode and 150 MHz idle battery-save mode).
   - Direct launchers for `Voice Recorder`, `BT/USB HID Pad` (BLE GATT + USB HID touchpad/keyboard), and official [CardputerZero](https://github.com/CardputerZero) hardware apps (`Camera`, `Compass`, `IR Remote`, `IR Chat`, `LoRa SX1262`, `GPS`, `NFC`, `SubG Chat`, and `M5 Files`).
-- **Switch Between `czctl` and Stock `APPLaunch` (`cz-ui-mode`)**:
+- **Try M5 Apps with the Stock M5 Launcher (`Menu -> M5 Launcher`)**:
+  - Opens the unmodified M5 `APPLaunch` carousel (`STORE`, `ZClaw`, built-in M5 apps, and community `.deb` apps) only when you ask for it, so it uses zero CPU or battery while you are in Kali.
+  - Pick the **`Kali Cyberdeck`** card inside M5 Launcher (or hold **`Esc`** for `2.8s`) to close it and jump right back to Kali:
   ```bash
-  sudo cz-ui-mode czctl       # Primary Kali Cyberdeck Shell (default)
-  sudo cz-ui-mode applaunch   # Stock M5Stack APPLaunch carousel (includes "Kali Deck" card to return)
-  cz-ui-mode status           # Show active LCD owner, Stealth Mode, and Web KVM state
+  sudo cz-ui-mode czctl       # Return to Kali Cyberdeck Shell (always the default boot screen)
+  sudo cz-ui-mode applaunch   # Open a temporary M5 Launcher session from SSH or terminal
+  cz-ui-mode status           # Show which screen is active, Stealth Mode, and Web KVM status
   ```
 
 ---
@@ -273,22 +287,24 @@ sudo DEPLOY_SSH_DEV=/dev/sdX DEPLOY_SSH_PUBKEY=~/.ssh/id_ed25519.pub ./build-kal
 # Deploy czctl, Wayland apps, C utilities, OTG tools & camera fix live to a running unit:
 ./scripts/deploy-live.sh kali@<cardputer-ip>
 
-# Run UI token checks, Rust workspace tests, and standalone C checks:
+# Run UI token checks, Rust workspace tests, and standalone C/installer checks:
 sh shell/ci/no-raw-colours.sh
 CARGO_PROFILE_TEST_DEBUG=0 cargo test --manifest-path shell/Cargo.toml --workspace
 ./scripts/build-cz-shell.sh
 make -C src && make -C src check
+make -C kali-cyberdeck-installer check
 ```
 
 ---
 
 ## Repository Layout
 
-- [`build-kali-cardputerzero.sh`](build-kali-cardputerzero.sh): stage-resumable ARM64 image builder (`ROOT_FS=ext4|btrfs`, `DEFAULT_UI=czctl|applaunch`), 247-check hardware/ABI/LSE verifier, SD flasher, and SSH key installer.
+- [`build-kali-cardputerzero.sh`](build-kali-cardputerzero.sh): stage-resumable ARM64 image builder (`ROOT_FS=ext4|btrfs`), automated hardware/ABI/LSE verifier, SD flasher, and SSH key installer.
+- [`kali-cyberdeck-installer/`](kali-cyberdeck-installer/): CardputerZero Store app (`share_code: KALI`) that installs or dual-boots Kali Cyberdeck Edition right from Stock CardputerZero OS with no PC.
 - [`shell/`](shell/): Rust/Slint workspace for `czctl`, `:8899` Web KVM, headless `sway` Wayland host, `kali-usb-deck`, `cz-boot-menu`, and 5 native Wayland apps (`sysmon`, `recorder`, `radio`, `disk-benchmark`, `usb-keyboard-touchpad`).
 - [`overlays/`](overlays/): Wayland `.fap.sh` app launchers (`apps/`), BadUSB `.duck` & IR `.ir` payloads (`payloads/`), Ed25519 OTA public key (`ota/ota-pub.pem`), `umtprd.conf` (`etc/umtprd/`), `czctl.service`, `cz-stealth.service` & `seat1` udev rules (`systemd/`), and optional Btrfs/router overlays.
 - [`src/`](src/): `320x170` C utilities (`cz-term.c` ProFont terminal, `cz-wifiscan.c`, `cz-term80.c`, `cz-sysmon.c`, `cz-lanscan.c`, `cz-pktsniff.c`, `cz-usbgadget.c`) and `libcz_fb_lcd.c` framebuffer shim.
-- [`scripts/`](scripts/): Cortex-A53 shell builder (`build-cz-shell.sh`), signed OTA bundle builder (`build-ota-bundle.sh`), upstream lockfile resolver (`resolve-upstream.py` + `upstream.lock.json`), launcher patcher (`configure-kali-launcher.py`), splash generator (`gen-kali-splash.py`), live SSH deployer (`deploy-live.sh`), and on-device tools (`cz-ota`, `cz-stealth`, `cz-cap-uart`, `cz-ui-mode`, `cz-usb-gadget`, `cz-flipper-gadget`, `cz-badusb`, `cz-kali-menu`, `cz-kali-pkgs`, `cz-hdmi-hotplug`, `cz-hw-status`).
+- [`scripts/`](scripts/): Cortex-A53 shell builder (`build-cz-shell.sh`), signed OTA bundle builder (`build-ota-bundle.sh`), upstream lockfile resolver (`resolve-upstream.py` + `upstream.lock.json`), `APPLaunch` return-card helper (`configure-kali-launcher.py`), splash generator (`gen-kali-splash.py`), live SSH deployer (`deploy-live.sh`), and on-device tools (`cz-ota`, `cz-stealth`, `cz-cap-uart`, `cz-ui-mode`, `cz-usb-gadget`, `cz-flipper-gadget`, `cz-badusb`, `cz-kali-menu`, `cz-kali-pkgs`, `cz-hdmi-hotplug`, `cz-hw-status`).
 
 ## Shout-Out
 
