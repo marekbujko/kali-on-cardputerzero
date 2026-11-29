@@ -68,8 +68,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           pkgs=(
-            parted dosfstools e2fsprogs btrfs-progs util-linux rsync xz-utils zstd binutils
-            dpkg curl git gnupg kmod ca-certificates device-tree-compiler python3
+            parted fdisk dosfstools e2fsprogs btrfs-progs util-linux rsync xz-utils zstd binutils
+            dpkg dpkg-dev curl git gnupg kmod ca-certificates device-tree-compiler python3
             mmdebstrap debootstrap zerofree build-essential pkg-config
             libudev-dev libdrm-dev libgbm-dev libwayland-dev libxkbcommon-dev
             libfontconfig1-dev libpulse-dev libmp3lame-dev libogg-dev libvorbis-dev
@@ -123,6 +123,12 @@ jobs:
           CARGO_PROFILE_TEST_DEBUG=0 cargo test --manifest-path shell/Cargo.toml -p flipper-ui --features remote --test remote
           ./scripts/build-cz-shell.sh
           rm -rf shell/target
+
+      - name: Build & verify Kali Cyberdeck Installer (.deb)
+        run: |
+          chmod +x kali-cyberdeck-installer/packaging/build-deb.sh kali-cyberdeck-installer/libexec/* kali-cyberdeck-installer/tests/*.sh
+          make -C kali-cyberdeck-installer clean check
+          ls -lh kali-cyberdeck-installer/build/ kali-cyberdeck-installer/dist/
 
       - name: Build, verify, finalize and compress image
         env:
@@ -181,11 +187,14 @@ jobs:
           xz_sha="$(awk '{print $1}' output/kali-cardputerzero-arm64.img.xz.sha256)"
           raw_sha="$(awk '/kali-cardputerzero-arm64\.img$/{print $1}' output/kali-cardputerzero-arm64.img.sha256)"
           xz_size="$(du -h output/kali-cardputerzero-arm64.img.xz | awk '{print $1}')"
+          deb_file="kali-cyberdeck-installer/dist/kali-cyberdeck-installer-arm64.deb"
+          deb_sha="$(awk '{print $1}' "${deb_file}.sha256")"
+          deb_size="$(du -h "$deb_file" | awk '{print $1}')"
 
           {
             echo "## Kali Linux Cyberdeck Edition (\`arm64\`) for M5Stack CardputerZero (\`${tag}\`)"
             echo ""
-            echo "Kali Rolling (\`arm64\`) microSD image (\`ext4\`) and signed on-device OTA bundle for M5Stack CardputerZero (\`v5\` / CM0) with Linux \`${kver}\`, native \`320x170\` Kali Cyberdeck Shell (\`czctl\`), PIN-protected \`:8899\` Web KVM, Hostile-Network Stealth Mode (\`cz-stealth\`), signed OTA updater (\`cz-ota\`), 12 handheld apps, composite USB-C OTG Arsenal, and full M5Stack hardware & \`APPLaunch\` support."
+            echo "Kali Rolling (\`arm64\`) microSD image (\`ext4\`), signed on-device OTA bundle, and Stock OS No-PC / Dual-Boot installer (\`.deb\`) for M5Stack CardputerZero (\`v5\` / CM0) with Linux \`${kver}\`, native \`320x170\` Kali Cyberdeck Shell (\`czctl\`), PIN-protected \`:8899\` Web KVM, Hostile-Network Stealth Mode (\`cz-stealth\`), signed OTA updater (\`cz-ota\`), 12 handheld apps, composite USB-C OTG Arsenal, and full M5Stack hardware & \`APPLaunch\` support."
             if [[ -n "${RELEASE_SUMMARY}" ]]; then
               echo ""
               summary_expanded="${RELEASE_SUMMARY//\\n/$'\n'}"
@@ -201,19 +210,24 @@ jobs:
             echo "| File | Size | SHA-256 |"
             echo "| :--- | :---: | :--- |"
             echo "| \`kali-cardputerzero-arm64.img.xz\` *(full microSD image)* | \`${xz_size}\` | \`${xz_sha}\` |"
+            echo "| \`kali-cyberdeck-installer-arm64.deb\` *(Stock OS Dual-Boot / No-PC installer)* | \`${deb_size}\` | \`${deb_sha}\` |"
             echo "| \`kali-cz-ota-${tag}-arm64.tar.xz\` *(signed OTA bundle)* | \`${ota_size}\` | \`${ota_sha}\` |"
             echo "| \`kali-cardputerzero-arm64.img\` *(uncompressed)* | \`7.0G\` | \`${raw_sha}\` |"
             echo ""
-            echo "### Flash MicroSD or Update Over-The-Air"
+            echo "### Install Without a PC, Flash MicroSD, or Update Over-The-Air"
             echo '```bash'
-            echo "# Fresh microSD flash:"
+            echo "# Option A — Install or Dual-Boot directly from Stock CardputerZero OS (Store Share Code: KALI, or CLI):"
+            echo "curl -fsSLO https://github.com/on-my-machine-works/kali-on-cardputerzero/releases/latest/download/kali-cyberdeck-installer-arm64.deb"
+            echo "sudo apt install ./kali-cyberdeck-installer-arm64.deb"
+            echo ""
+            echo "# Option B — Fresh microSD flash from a PC:"
             echo "sha256sum -c kali-cardputerzero-arm64.img.xz.sha256"
             echo "xzcat kali-cardputerzero-arm64.img.xz | sudo dd of=/dev/sdX bs=4M status=progress conv=fsync"
             echo ""
             echo "# On-device OTA update (or Menu -> Settings -> Update Kali CZ):"
             echo "sudo cz-ota update"
             echo '```'
-            echo "*(Default login: \`kali\` / \`kali\`; Web KVM on \`:8899\` is off by default and PIN-protected when enabled in \`Network -> Web KVM (:8899)\`; see \`README.md\` for Stealth Mode, OTA, USB OTG Arsenal, HDMI desktop, and external Wi-Fi usage.)*"
+            echo "*(Default login: \`kali\` / \`kali\`; Web KVM on \`:8899\` is off by default and PIN-protected when enabled in \`Network -> Web KVM (:8899)\`; see \`README.md\` for Stealth Mode, Dual-Boot, OTA, USB OTG Arsenal, HDMI desktop, and external Wi-Fi usage.)*"
           } > /tmp/release-notes.md
 
           if [[ -s work/m5-warnings.md ]]; then
@@ -236,6 +250,8 @@ jobs:
           gh release create "$tag" \
             output/kali-cardputerzero-arm64.img.xz \
             output/kali-cardputerzero-arm64.img.xz.sha256 \
+            "$deb_file" \
+            "${deb_file}.sha256" \
             "${ota_assets[@]}" \
             --target "${{ steps.lockfile.outputs.target_sha }}" \
             --title "${rel_title}" \

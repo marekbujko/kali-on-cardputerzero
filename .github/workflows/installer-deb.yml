@@ -1,0 +1,91 @@
+name: Installer DEB CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'kali-cyberdeck-installer/**'
+      - '.github/workflows/installer-deb.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'kali-cyberdeck-installer/**'
+      - '.github/workflows/installer-deb.yml'
+  workflow_dispatch:
+    inputs:
+      upload_to_latest_release:
+        description: 'Attach kali-cyberdeck-installer-arm64.deb to the latest GitHub Release'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build ARM64 DEB & Verify Store + Loop Engine
+    runs-on: ubuntu-24.04-arm
+    defaults:
+      run:
+        working-directory: kali-cyberdeck-installer
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential binutils dpkg-dev python3 \
+            util-linux fdisk parted e2fsprogs dosfstools xz-utils openssl curl ca-certificates
+          sudo modprobe loop || true
+
+      - name: Build binaries, assets, and .deb package
+        run: |
+          chmod +x packaging/build-deb.sh libexec/* tests/*.sh
+          make clean
+          make deb
+          ls -lh build/ dist/
+
+      - name: Run CardputerZero Store policy & Cortex-A53 LSE checks
+        run: make check
+
+      - name: Run end-to-end loop-device Dual-Boot & Full Replace tests
+        run: sudo ./tests/test_engine_loop.sh
+
+      - name: Upload .deb artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kali-cyberdeck-installer-deb
+          path: |
+            kali-cyberdeck-installer/build/*.deb
+            kali-cyberdeck-installer/build/*.deb.sha256
+            kali-cyberdeck-installer/dist/kali-cyberdeck-installer-arm64.deb
+            kali-cyberdeck-installer/dist/kali-cyberdeck-installer-arm64.deb.sha256
+
+  upload-latest-release:
+    name: Attach DEB to Latest GitHub Release
+    needs: build-and-test
+    if: github.event_name == 'workflow_dispatch' && inputs.upload_to_latest_release == true
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: write
+    steps:
+      - name: Download .deb artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: kali-cyberdeck-installer-deb
+          path: artifacts
+
+      - name: Upload stable .deb to latest release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          latest_tag="$(gh release view --repo "${GITHUB_REPOSITORY}" --json tagName -q .tagName)"
+          deb_path="$(find artifacts -type f -name 'kali-cyberdeck-installer-arm64.deb' | head -n1)"
+          sha_path="$(find artifacts -type f -name 'kali-cyberdeck-installer-arm64.deb.sha256' | head -n1)"
+          test -f "$deb_path" && test -f "$sha_path"
+          gh release upload "$latest_tag" "$deb_path" "$sha_path" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --clobber
