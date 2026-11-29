@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Kali Cyberdeck
+Comment=Install Kali Linux Cyberdeck Edition (Dual-Boot or Full Replace) with no PC
+Exec=/usr/bin/kali-cyberdeck-installer
+Icon=share/images/kali-cyberdeck-installer.png
+Terminal=false
+Sysplause=true
+Categories=System;Security;
+StartupNotify=false

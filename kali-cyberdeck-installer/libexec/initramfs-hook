@@ -1,0 +1,68 @@
+#!/bin/sh
+# initramfs-tools hook: bundle Kali Cyberdeck RAMdisk installer engine,
+# 320x170 LCD progress renderer, partitioning/ext4/xz utilities, and
+# CardputerZero SPI LCD + TCA8418 I2C keypad modules.
+
+PREREQ=""
+prereqs() {
+    echo "$PREREQ"
+}
+case "${1:-}" in
+    prereqs)
+        prereqs
+        exit 0
+        ;;
+esac
+
+. /usr/share/initramfs-tools/hook-functions
+
+# CardputerZero LCD + backlight + keypad + battery + VFAT/ext4 modules
+for mod in \
+    vfat fat nls_cp437 nls_iso8859-1 nls_ascii ext4 crc16 mbcache jbd2 \
+    spi_bcm2835 i2c_bcm2835 i2c_mux i2c_mux_pinctrl regmap_i2c \
+    industrialio kfifo_buf industrialio_triggered_buffer \
+    gpio_forwarder m5ioe1 py32ioexp pwm_bl_m5stack backlight \
+    bq27xxx_battery bq27xxx_battery_i2c \
+    drm drm_kms_helper drm_dma_helper drm_client_lib \
+    drm_mipi_dbi panel_mipi_dbi_m \
+    tca8418_keypad tca8418_keypad_m5stack matrix_keymap
+do
+    manual_add_modules "$mod" 2>/dev/null || true
+done
+
+# Panel MIPI-DBI command firmware for ST7789v3 320x170 LCD
+for fw in \
+    /lib/firmware/cardputerzero,st7789v_lcd.bin \
+    /usr/lib/firmware/cardputerzero,st7789v_lcd.bin
+do
+    if [ -r "$fw" ]; then
+        mkdir -p "${DESTDIR}/lib/firmware" "${DESTDIR}/usr/lib/firmware"
+        cp -Lf "$fw" "${DESTDIR}/lib/firmware/cardputerzero,st7789v_lcd.bin"
+        cp -Lf "$fw" "${DESTDIR}/usr/lib/firmware/cardputerzero,st7789v_lcd.bin"
+        break
+    fi
+done
+
+for cmd in \
+    sfdisk blockdev blkid wipefs partx \
+    e2fsck resize2fs dumpe2fs tune2fs \
+    xz sha256sum od awk sed grep head tail cut tr wc dd \
+    cp mv rm rmdir mkdir mktemp chmod chown basename dirname \
+    cat sleep mount umount sync reboot
+do
+    cmd_path="$(command -v "$cmd" 2>/dev/null || true)"
+    case "$cmd_path" in
+        /*) copy_exec "$cmd_path" ;;
+    esac
+done
+
+if command -v partprobe >/dev/null 2>&1; then
+    copy_exec "$(command -v partprobe)"
+fi
+
+mkdir -p "${DESTDIR}/usr/lib/kali-cyberdeck-installer"
+copy_exec /usr/lib/kali-cyberdeck-installer/kali-cz-initrd-ui /usr/lib/kali-cyberdeck-installer/kali-cz-initrd-ui
+cp -f /usr/lib/kali-cyberdeck-installer/kali-cz-engine.sh "${DESTDIR}/usr/lib/kali-cyberdeck-installer/kali-cz-engine.sh"
+chmod 0755 "${DESTDIR}/usr/lib/kali-cyberdeck-installer/kali-cz-engine.sh"
+
+exit 0

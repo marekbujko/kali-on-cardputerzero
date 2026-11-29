@@ -1,0 +1,9 @@
+build/
+dist/
+*.o
+*.deb
+*.ppm
+*.pyc
+__pycache__/
+src/kali-cyberdeck-installer
+src/kali-cz-initrd-ui

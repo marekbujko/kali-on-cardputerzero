@@ -1,0 +1,168 @@
+#!/bin/sh
+# initramfs-tools local-premount script: runs BEFORE /dev/mmcblk0p2 is mounted!
+# Checks /boot/firmware/kali-install.plan; if present, brings up the 320x170 LCD,
+# executes Dual-Boot or Full In-Place Replace, and reboots into Kali Cyberdeck.
+
+PREREQ="udev"
+prereqs() {
+    echo "$PREREQ"
+}
+case "${1:-}" in
+    prereqs)
+        prereqs
+        exit 0
+        ;;
+esac
+
+grep -q 'kali_cz_install=1' /proc/cmdline 2>/dev/null || exit 0
+[ -x /usr/lib/kali-cyberdeck-installer/kali-cz-engine.sh ] || exit 0
+[ -x /usr/lib/kali-cyberdeck-installer/kali-cz-initrd-ui ] || exit 0
+
+# Bring up CardputerZero ST7789v3 320x170 LCD + M5IOE1 I2C mux/backlight + battery + VFAT/ext4
+# Load gpio_forwarder BEFORE spi_bcm2835 and m5ioe1 BEFORE pwm_bl_m5stack to avoid -EPROBE_DEFER
+mkdir -p /run /tmp
+for mod in \
+    vfat fat nls_cp437 nls_iso8859-1 nls_ascii ext4 crc16 mbcache jbd2 \
+    i2c_bcm2835 i2c_mux i2c_mux_pinctrl regmap_i2c \
+    industrialio kfifo_buf industrialio_triggered_buffer \
+    m5ioe1 py32ioexp backlight pwm_bl_m5stack \
+    gpio_forwarder spi_bcm2835 \
+    bq27xxx_battery bq27xxx_battery_i2c \
+    drm drm_kms_helper drm_dma_helper drm_client_lib \
+    drm_mipi_dbi panel_mipi_dbi_m \
+    matrix_keymap tca8418_keypad tca8418_keypad_m5stack
+do
+    modprobe -q "$mod" 2>/dev/null || true
+done
+# Only fall back to upstream panel_mipi_dbi if M5Stack panel_mipi_dbi_m is absent
+# (both register SPI driver name 'panel-mipi-dbi-spi', so loading panel_mipi_dbi first blocks panel_mipi_dbi_m!)
+if ! [ -d /sys/module/panel_mipi_dbi_m ]; then
+    modprobe -q panel_mipi_dbi 2>/dev/null || true
+fi
+command -v udevadm >/dev/null 2>&1 && udevadm settle --timeout=4 2>/dev/null || sleep 1
+
+# Wait briefly for SPI/I2C-mux DRM panel probe, then ensure /dev/dri/card* nodes exist
+mkdir -p /dev/dri
+d_try=0
+while [ $d_try -lt 12 ]; do
+    have_card=0
+    for sys_card in /sys/class/drm/card[0-9]; do
+        [ -r "$sys_card/dev" ] || continue
+        have_card=1
+        cname="${sys_card##*/}"
+        if [ ! -c "/dev/dri/$cname" ]; then
+            cmajmin="$(cat "$sys_card/dev")"
+            mknod "/dev/dri/$cname" c "${cmajmin%:*}" "${cmajmin#*:}" 2>/dev/null || true
+        fi
+    done
+    [ "$have_card" -eq 1 ] && break
+    sleep 1
+    d_try=$((d_try + 1))
+done
+
+# Wait up to 8s for /dev/mmcblk0p1 to appear
+TARGET_DISK="/dev/mmcblk0"
+i=0
+while [ $i -lt 16 ]; do
+    [ -b "${TARGET_DISK}p1" ] && break
+    sleep 1
+    i=$((i + 1))
+done
+[ -b "${TARGET_DISK}p1" ] || exit 0
+
+mkdir -p /run/kali-plan-mnt
+if ! mount -t vfat "${TARGET_DISK}p1" /run/kali-plan-mnt 2>/dev/null; then
+    rm -rf /run/kali-plan-mnt 2>/dev/null || true
+    exit 0
+fi
+
+if [ ! -f /run/kali-plan-mnt/kali-install.plan ]; then
+    umount /run/kali-plan-mnt 2>/dev/null || true
+    rm -rf /run/kali-plan-mnt 2>/dev/null || true
+    exit 0
+fi
+
+# Consume one-shot plan & immediately restore Stock boot files on p1 BEFORE running
+# so even a sudden power loss or crash can NEVER trap the device in initramfs!
+cp -f /run/kali-plan-mnt/kali-install.plan /run/kali-install.plan
+if [ -f /run/kali-plan-mnt/config.stock.txt ]; then
+    cp -f /run/kali-plan-mnt/config.stock.txt /run/kali-plan-mnt/config.txt.tmp
+    mv -f /run/kali-plan-mnt/config.txt.tmp /run/kali-plan-mnt/config.txt
+fi
+if [ -f /run/kali-plan-mnt/cmdline.stock.txt ]; then
+    cp -f /run/kali-plan-mnt/cmdline.stock.txt /run/kali-plan-mnt/cmdline.txt.tmp
+    mv -f /run/kali-plan-mnt/cmdline.txt.tmp /run/kali-plan-mnt/cmdline.txt
+fi
+rm -f /run/kali-plan-mnt/kali-install.plan /run/kali-plan-mnt/initramfs-kali-installer
+sync
+umount /run/kali-plan-mnt 2>/dev/null || true
+rm -rf /run/kali-plan-mnt 2>/dev/null || true
+
+# shellcheck disable=SC1091
+. /run/kali-install.plan
+
+STATUS_FILE="/run/kali-installer.status"
+cat > "$STATUS_FILE" <<EOF
+STATE=RUNNING
+MODE=${INSTALL_MODE:-INSTALL}
+PCT=1
+PHASE=Starting RAMdisk Installer...
+DETAIL=Target disk: ${INSTALL_DISK:-/dev/mmcblk0}
+SUBDETAIL=Release: ${INSTALL_TAG:-latest}
+EOF
+
+/usr/lib/kali-cyberdeck-installer/kali-cz-initrd-ui --render-loop "$STATUS_FILE" &
+UI_PID=$!
+
+ENGINE_LOG="/run/kali-engine.log"
+: > "$ENGINE_LOG"
+
+set +e
+if [ "${INSTALL_MODE:-}" = "dualboot" ]; then
+    /usr/lib/kali-cyberdeck-installer/kali-cz-engine.sh dualboot \
+        --disk "${INSTALL_DISK:-/dev/mmcblk0}" \
+        --xz-rel "${INSTALL_XZ_REL}" \
+        --sha256 "${INSTALL_SHA256}" \
+        --stock-mb "${INSTALL_STOCK_MB:-0}" \
+        --status "$STATUS_FILE" \
+        --stream-bin /usr/lib/kali-cyberdeck-installer/kali-cz-initrd-ui \
+        2>"$ENGINE_LOG"
+    RC=$?
+elif [ "${INSTALL_MODE:-}" = "replace" ]; then
+    /usr/lib/kali-cyberdeck-installer/kali-cz-engine.sh replace \
+        --disk "${INSTALL_DISK:-/dev/mmcblk0}" \
+        --xz-rel "${INSTALL_XZ_REL}" \
+        --sha256 "${INSTALL_SHA256}" \
+        --status "$STATUS_FILE" \
+        --stream-bin /usr/lib/kali-cyberdeck-installer/kali-cz-initrd-ui \
+        2>"$ENGINE_LOG"
+    RC=$?
+else
+    RC=1
+fi
+set -e
+
+if [ "$RC" -ne 0 ]; then
+    ERR_L1="$(grep -v '^\[.*%\]' "$ENGINE_LOG" 2>/dev/null | tail -n 2 | head -n 1)"
+    ERR_L2="$(grep -v '^\[.*%\]' "$ENGINE_LOG" 2>/dev/null | tail -n 1)"
+    [ -n "$ERR_L1" ] || ERR_L1="Engine exited with rc=${RC} (Stock OS safe)"
+    [ "$ERR_L2" != "$ERR_L1" ] || ERR_L2="Rebooting back to previous OS in 8s..."
+    cat > "${STATUS_FILE}.tmp" <<EOF
+STATE=ERROR
+MODE=${INSTALL_MODE:-INSTALL}
+PCT=0
+PHASE=RAMdisk Installer Error (rc=${RC})
+DETAIL=${ERR_L1}
+SUBDETAIL=${ERR_L2}
+EOF
+    mv -f "${STATUS_FILE}.tmp" "$STATUS_FILE"
+    sleep 8
+else
+    sleep 1
+fi
+kill "$UI_PID" 2>/dev/null || true
+wait "$UI_PID" 2>/dev/null || true
+sync
+sleep 1
+/usr/lib/kali-cyberdeck-installer/kali-cz-initrd-ui --reboot || reboot -f || echo b > /proc/sysrq-trigger
+exit "$RC"

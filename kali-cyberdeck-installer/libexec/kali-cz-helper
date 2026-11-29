@@ -1,0 +1,605 @@
+#!/usr/bin/env bash
+# kali-cz-helper — Backend probe, release verifier, resumable downloader & initramfs stager
+#                  for Kali Cyberdeck Installer on Stock CardputerZero OS
+
+set -euo pipefail
+
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ENGINE_SH="${KCI_ENGINE_SH:-$SELF_DIR/kali-cz-engine.sh}"
+PUBKEY_PEM="${KCI_PUBKEY_PEM:-/usr/share/kali-cyberdeck-installer/ota-pub.pem}"
+if [[ ! -f "$PUBKEY_PEM" && -f "$SELF_DIR/../packaging/ota-pub.pem" ]]; then
+    PUBKEY_PEM="$SELF_DIR/../packaging/ota-pub.pem"
+fi
+
+GITHUB_REPO="${KCI_GITHUB_REPO:-on-my-machine-works/kali-on-cardputerzero}"
+WORK_CACHE_DIR="${KCI_CACHE_DIR:-/var/tmp/kali-cyberdeck-installer}"
+BOOT_DIR="${KCI_BOOT_DIR:-/boot/firmware}"
+
+LAST_STDERR_FILE=""
+
+cleanup_helper_tmp() {
+    if [[ -n "$LAST_STDERR_FILE" && -f "$LAST_STDERR_FILE" ]]; then
+        rm -f "$LAST_STDERR_FILE" 2>/dev/null || true
+    fi
+}
+
+emit_prog() {
+    local pct="$1" phase="$2" detail="${3:-}"
+    printf 'PROGRESS\t%s\t%s\t%s\n' "$pct" "$phase" "$detail"
+}
+
+emit_log() {
+    printf 'LOG\t%s\n' "$1"
+}
+
+emit_err() {
+    local msg="${1:-Unknown error}"
+    msg="${msg#ERROR	}"
+    msg="$(printf '%s' "$msg" | tr '\t\r\n' '   ')"
+    printf 'ERROR\t%s\n' "$msg"
+    cleanup_helper_tmp
+    exit 1
+}
+
+on_unexpected_err() {
+    local lineno="$1" cmd="$2" rc="$3"
+    local extra=""
+    if [[ -n "$LAST_STDERR_FILE" && -s "$LAST_STDERR_FILE" ]]; then
+        extra="$(tail -n 2 "$LAST_STDERR_FILE" | tr '\t\r\n' '   ' | sed 's/  */ /g')"
+    fi
+    if [[ -n "$extra" ]]; then
+        emit_err "Command failed (rc=${rc}, L${lineno}): ${extra}"
+    else
+        emit_err "Command failed (rc=${rc}, L${lineno}): ${cmd}"
+    fi
+}
+trap 'on_unexpected_err "$LINENO" "$BASH_COMMAND" "$?"' ERR
+
+detect_root_disk() {
+    if [[ -n "${KCI_DISK_OVERRIDE:-}" ]]; then
+        printf '%s\n' "$KCI_DISK_OVERRIDE"
+        return 0
+    fi
+    local src dev pk
+    src="$(findmnt -no SOURCE / 2>/dev/null || true)"
+    dev="${src%%\[*}"
+    pk="$(lsblk -ndo PKNAME "$dev" 2>/dev/null | head -n1 || true)"
+    if [[ -n "$pk" && -b "/dev/$pk" ]]; then
+        printf '/dev/%s\n' "$pk"
+    elif [[ -b /dev/mmcblk0 ]]; then
+        printf '/dev/mmcblk0\n'
+    else
+        printf '%s\n' "$dev"
+    fi
+}
+
+part_dev() {
+    local d="$1" n="$2"
+    if [[ "$d" =~ [0-9]$ ]]; then
+        printf '%sp%s\n' "$d" "$n"
+    else
+        printf '%s%s\n' "$d" "$n"
+    fi
+}
+
+find_local_xz() {
+    local user_home="${KCI_USER_HOME:-${HOME:-/home/pi}}"
+    local cand
+    for dir in "$user_home/Downloads" "$user_home" "/media" "/mnt" "$WORK_CACHE_DIR"; do
+        [[ -d "$dir" ]] || continue
+        while IFS= read -r -d '' cand; do
+            printf '%s\n' "$cand"
+            return 0
+        done < <(find "$dir" -maxdepth 3 -type f -name 'kali-cardputerzero*arm64.img.xz' -size +100M -print0 2>/dev/null || true)
+    done
+    return 0
+}
+
+cmd_probe() {
+    if [[ -n "${KCI_SIM_PROBE_FILE:-}" && -f "${KCI_SIM_PROBE_FILE}" ]]; then
+        cat "${KCI_SIM_PROBE_FILE}"
+        return 0
+    fi
+
+    local disk p1 p2 p3
+    disk="$(detect_root_disk)"
+    p1="$(part_dev "$disk" 1)"
+    p2="$(part_dev "$disk" 2)"
+    p3="$(part_dev "$disk" 3)"
+
+    local disk_mb=0 root_used_mb=0 root_free_mb=0 root_total_mb=0 kali_mb=0
+    if [[ -b "$disk" ]]; then
+        local bytes
+        bytes="$(blockdev --getsize64 "$disk" 2>/dev/null || lsblk -nbdo SIZE "$disk" 2>/dev/null || echo 0)"
+        disk_mb=$(( bytes / 1048576 ))
+    fi
+
+    read -r root_total_mb root_used_mb root_free_mb < <(
+        df -BM / 2>/dev/null | awk 'NR==2 {gsub("M","",$2); gsub("M","",$3); gsub("M","",$4); print $2, $3, $4}'
+    ) || true
+
+    local dualboot=0 active_boot="stock"
+    if [[ -b "$p3" && -f "$BOOT_DIR/config.kali.txt" ]]; then
+        dualboot=1
+        local p3_bytes
+        p3_bytes="$(blockdev --getsize64 "$p3" 2>/dev/null || lsblk -nbdo SIZE "$p3" 2>/dev/null || echo 0)"
+        kali_mb=$(( p3_bytes / 1048576 ))
+        if grep -q '^os_prefix=kali/' "$BOOT_DIR/config.txt" 2>/dev/null; then
+            active_boot="kali"
+        fi
+    fi
+
+    local net_ip=""
+    net_ip="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
+
+    local sudo_nopass=0
+    if [[ $EUID -eq 0 ]] || sudo -n true 2>/dev/null; then
+        sudo_nopass=1
+    fi
+
+    local local_xz=""
+    local_xz="$(find_local_xz)"
+
+    local cached_tag="" cached_sha=""
+    if [[ -f "$WORK_CACHE_DIR/release.meta" ]]; then
+        # shellcheck disable=SC1090
+        source "$WORK_CACHE_DIR/release.meta" || true
+        cached_tag="${REL_TAG:-}"
+        cached_sha="${REL_XZ_SHA256:-}"
+    fi
+
+    cat <<EOF
+DISK=${disk}
+DISK_MB=${disk_mb:-0}
+ROOT_DEV=${p2}
+ROOT_TOTAL_MB=${root_total_mb:-0}
+ROOT_USED_MB=${root_used_mb:-0}
+ROOT_FREE_MB=${root_free_mb:-0}
+DUALBOOT_INSTALLED=${dualboot}
+DUALBOOT_KALI_MB=${kali_mb}
+ACTIVE_BOOT=${active_boot}
+NET_IP=${net_ip}
+SUDO_NOPASSWD=${sudo_nopass}
+LOCAL_XZ=${local_xz}
+CACHED_TAG=${cached_tag}
+CACHED_SHA256=${cached_sha}
+EOF
+}
+
+cmd_check_release() {
+    if [[ -n "${KCI_SIM_RELEASE_FILE:-}" && -f "${KCI_SIM_RELEASE_FILE}" ]]; then
+        cat "${KCI_SIM_RELEASE_FILE}"
+        return 0
+    fi
+
+    python3 - "$GITHUB_REPO" "$PUBKEY_PEM" <<'PY'
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+
+repo, pubkey = sys.argv[1], sys.argv[2]
+
+def get(url, timeout=15):
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "kali-cyberdeck-installer/0.1 (CardputerZero)",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+try:
+    rel = json.loads(get(f"https://api.github.com/repos/{repo}/releases/latest").decode("utf-8"))
+except urllib.error.HTTPError as e:
+    if e.code == 403:
+        print(f"ERROR\tGitHub API HTTP 403 (rate-limited). Toggle [5] SOURCE to use a local/cached .img.xz, or wait a few minutes.")
+    else:
+        print(f"ERROR\tGitHub API HTTP {e.code} ({e.reason}) while checking {repo}/releases/latest")
+    sys.exit(1)
+except urllib.error.URLError as e:
+    reason = str(getattr(e, "reason", e))
+    if "CERTIFICATE_VERIFY_FAILED" in reason or "SSL" in reason:
+        import time as _t
+        print(f"ERROR\tTLS certificate check failed (device clock is {_t.strftime('%Y-%m-%d')}); sync Wi-Fi NTP time or use Local source.")
+    else:
+        print(f"ERROR\tNetwork/DNS error reaching api.github.com: {reason}")
+    sys.exit(1)
+except Exception as e:
+    print(f"ERROR\tRelease check error: {type(e).__name__}: {e}")
+    sys.exit(1)
+
+tag = rel.get("tag_name", "")
+assets = {a["name"]: a for a in rel.get("assets", [])}
+xz_asset = assets.get("kali-cardputerzero-arm64.img.xz")
+sha_asset = assets.get("kali-cardputerzero-arm64.img.xz.sha256")
+man_asset = assets.get("ota-manifest.json")
+sig_asset = assets.get("ota-manifest.json.sig")
+
+if not xz_asset or not sha_asset:
+    print("ERROR\tLatest release missing kali-cardputerzero-arm64.img.xz")
+    sys.exit(1)
+
+sha_txt = get(sha_asset["browser_download_url"]).decode("utf-8", "replace").strip()
+xz_sha = sha_txt.split()[0].lower() if sha_txt else ""
+
+sig_valid = 0
+if man_asset and sig_asset and os.path.isfile(pubkey):
+    with tempfile.TemporaryDirectory() as td:
+        mp = os.path.join(td, "ota-manifest.json")
+        sp = os.path.join(td, "ota-manifest.json.sig")
+        open(mp, "wb").write(get(man_asset["browser_download_url"]))
+        open(sp, "wb").write(get(sig_asset["browser_download_url"]))
+        rc = subprocess.run(
+            ["openssl", "pkeyutl", "-verify", "-pubin", "-inkey", pubkey, "-sigfile", sp, "-rawin", "-in", mp],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        ).returncode
+        if rc == 0:
+            mdata = json.loads(open(mp, "r", encoding="utf-8").read())
+            if mdata.get("version") == tag:
+                sig_valid = 1
+
+print(f"REL_TAG={tag}")
+print(f"REL_XZ_URL={xz_asset['browser_download_url']}")
+print(f"REL_XZ_BYTES={xz_asset['size']}")
+print(f"REL_XZ_SHA256={xz_sha}")
+print(f"REL_SIG_VALID={sig_valid}")
+PY
+}
+
+require_root() {
+    if [[ $EUID -ne 0 ]]; then
+        emit_err "Root privileges required (run via sudo)"
+    fi
+}
+
+check_battery_safe() {
+    if [[ "${KCI_ALLOW_LOW_BATTERY:-0}" == "1" ]]; then
+        return 0
+    fi
+    local cap=-1 charging=0
+    local ps
+    for ps in /sys/class/power_supply/*; do
+        [[ -d "$ps" ]] || continue
+        if [[ -r "$ps/capacity" ]]; then
+            cap="$(cat "$ps/capacity" 2>/dev/null || echo -1)"
+        fi
+        if [[ -r "$ps/status" ]] && grep -qiE '^(Charging|Full)' "$ps/status" 2>/dev/null; then
+            charging=1
+        fi
+    done
+    if (( cap >= 0 && cap < 30 && charging == 0 )); then
+        emit_err "Battery too low (${cap}%). Plug in right-side USB-C charger or charge >=30%."
+    fi
+}
+
+cmd_download_and_stage() {
+    require_root
+    local mode="" stock_mb=0 source_kind="online" local_xz="" no_reboot=0
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --mode)       mode="$2"; shift 2 ;;
+            --stock-mb)   stock_mb="$2"; shift 2 ;;
+            --source)     source_kind="$2"; shift 2 ;;
+            --local-xz)   local_xz="$2"; shift 2 ;;
+            --no-reboot)  no_reboot=1; shift ;;
+            *) emit_err "Unknown arg: $1" ;;
+        esac
+    done
+
+    [[ "$mode" == "dualboot" || "$mode" == "replace" ]] || emit_err "Invalid --mode: $mode"
+    check_battery_safe
+
+    local disk p1 p2
+    disk="$(detect_root_disk)"
+    p1="$(part_dev "$disk" 1)"
+    p2="$(part_dev "$disk" 2)"
+    [[ -b "$disk" && -b "$p1" && -b "$p2" ]] || emit_err "Root SD block device ($disk) not found"
+
+    mkdir -p "$WORK_CACHE_DIR"
+    local target_xz="$WORK_CACHE_DIR/kali-cardputerzero-arm64.img.xz"
+    local expected_sha="" rel_tag="local"
+
+    if [[ "$source_kind" == "local" ]]; then
+        [[ -n "$local_xz" ]] || local_xz="$(find_local_xz)"
+        [[ -n "$local_xz" && -f "$local_xz" ]] || emit_err "No local kali-cardputerzero*.img.xz found"
+        emit_prog 10 "Checking local image" "$(basename "$local_xz")"
+        if [[ "$(realpath "$local_xz")" != "$(realpath "$target_xz" 2>/dev/null || echo '')" ]]; then
+            cp -f "$local_xz" "$target_xz"
+        fi
+        if [[ -f "${local_xz}.sha256" ]]; then
+            expected_sha="$(awk '{print $1}' "${local_xz}.sha256" | tr '[:upper:]' '[:lower:]')"
+        fi
+    else
+        emit_prog 4 "Checking latest release" "Verify Ed25519 manifest & SHA-256..."
+        local rel_out="" rel_ok=1
+        set +e
+        rel_out="$(cmd_check_release 2>&1)"
+        local rel_rc=$?
+        set -e
+        if (( rel_rc != 0 )) || [[ "$rel_out" == ERROR* ]]; then
+            rel_ok=0
+        fi
+
+        if (( rel_ok == 0 )); then
+            # Automatic fallback if a verified cached download + release.meta already exist on disk!
+            if [[ -f "$target_xz" && -f "$WORK_CACHE_DIR/release.meta" ]]; then
+                local REL_TAG="" REL_XZ_BYTES=0 REL_XZ_SHA256=""
+                # shellcheck disable=SC1090
+                source "$WORK_CACHE_DIR/release.meta" || true
+                local cur_sz
+                cur_sz="$(stat -c '%s' "$target_xz" 2>/dev/null || echo 0)"
+                if [[ -n "$REL_XZ_SHA256" ]] && (( cur_sz > 104857600 && (REL_XZ_BYTES == 0 || cur_sz == REL_XZ_BYTES) )); then
+                    emit_log "GitHub unreachable; using cached ${REL_TAG:-release} archive on disk"
+                    emit_prog 12 "Using cached ${REL_TAG:-release}" "Offline/API fallback (${cur_sz} bytes)"
+                    expected_sha="$REL_XZ_SHA256"
+                    rel_tag="${REL_TAG:-cached}"
+                else
+                    emit_err "${rel_out#ERROR	}"
+                fi
+            else
+                emit_err "${rel_out#ERROR	}"
+            fi
+        else
+            local REL_TAG="" REL_XZ_URL="" REL_XZ_BYTES=0 REL_XZ_SHA256="" REL_SIG_VALID=0
+            eval "$rel_out"
+            [[ -n "$REL_XZ_URL" && -n "$REL_XZ_SHA256" ]] || emit_err "Incomplete release metadata from GitHub API"
+            if [[ "$REL_SIG_VALID" != "1" && "${KCI_ALLOW_UNSIGNED:-0}" != "1" ]]; then
+                emit_err "Ed25519 release manifest signature verification failed for ${REL_TAG}!"
+            fi
+            expected_sha="$REL_XZ_SHA256"
+            rel_tag="$REL_TAG"
+
+            cat > "$WORK_CACHE_DIR/release.meta" <<EOF
+REL_TAG=${REL_TAG}
+REL_XZ_BYTES=${REL_XZ_BYTES}
+REL_XZ_SHA256=${REL_XZ_SHA256}
+EOF
+
+            # Skip re-download if target_xz already exists with matching size & SHA-256
+            local need_dl=1
+            if [[ -f "$target_xz" ]]; then
+                local cur_sz
+                cur_sz="$(stat -c '%s' "$target_xz" 2>/dev/null || echo 0)"
+                if (( cur_sz == REL_XZ_BYTES )); then
+                    emit_prog 12 "Checking cached download" "${REL_TAG} ($((cur_sz / 1048576)) MiB)"
+                    local cur_sha
+                    cur_sha="$(sha256sum "$target_xz" | awk '{print $1}')"
+                    if [[ "$cur_sha" == "$expected_sha" ]]; then
+                        need_dl=0
+                        emit_log "Verified cached ${REL_TAG} archive (${cur_sha:0:12}...)"
+                    else
+                        rm -f "$target_xz"
+                    fi
+                fi
+            fi
+
+            if (( need_dl == 1 )); then
+                local free_kb need_kb
+                free_kb="$(df -Pk "$WORK_CACHE_DIR" | awk 'NR==2 {print $4}')"
+                local have_bytes=0
+                if [[ -f "${target_xz}.part" ]]; then
+                    have_bytes="$(stat -c '%s' "${target_xz}.part" 2>/dev/null || echo 0)"
+                fi
+                need_kb=$(( (REL_XZ_BYTES - have_bytes) / 1024 + 307200 ))
+                if (( free_kb < need_kb )); then
+                    emit_err "Insufficient disk space on /: need $((need_kb / 1024)) MiB free to stage download, have $((free_kb / 1024)) MiB"
+                fi
+
+                LAST_STDERR_FILE="$(mktemp /tmp/kci-curl-err.XXXXXX)"
+                emit_prog 10 "Downloading Kali ${REL_TAG}" "0 / $((REL_XZ_BYTES / 1048576)) MiB (resumable)"
+                curl -fSL --retry 5 --retry-delay 2 --connect-timeout 15 \
+                    -C - -o "${target_xz}.part" "$REL_XZ_URL" >/dev/null 2>"$LAST_STDERR_FILE" &
+                local curl_pid=$!
+                local t0 prev_b prev_t
+                t0="$(date +%s)"
+                prev_t="$t0"
+                prev_b="$have_bytes"
+
+                while kill -0 "$curl_pid" 2>/dev/null; do
+                    sleep 0.4
+                    local now_b=0 now_t spd_txt=""
+                    if [[ -f "${target_xz}.part" ]]; then
+                        now_b="$(stat -c '%s' "${target_xz}.part" 2>/dev/null || echo 0)"
+                    fi
+                    now_t="$(date +%s)"
+                    if (( now_t > prev_t && now_b >= prev_b )); then
+                        local bps=$(( (now_b - prev_b) / (now_t - prev_t) ))
+                        spd_txt="$(awk -v b="$bps" 'BEGIN { printf "%.1f MiB/s", b / 1048576.0 }')"
+                        prev_b="$now_b"
+                        prev_t="$now_t"
+                    fi
+                    local dl_pct=$(( 10 + (now_b * 65 / (REL_XZ_BYTES > 0 ? REL_XZ_BYTES : 1)) ))
+                    if (( dl_pct > 75 )); then
+                        dl_pct=75
+                    fi
+                    emit_prog "$dl_pct" "Downloading Kali ${REL_TAG}" \
+                        "$((now_b / 1048576)) / $((REL_XZ_BYTES / 1048576)) MiB ${spd_txt:+(${spd_txt})}"
+                done
+
+                local curl_rc=0
+                set +e
+                wait "$curl_pid"
+                curl_rc=$?
+                set -e
+                if (( curl_rc != 0 )); then
+                    local curl_msg=""
+                    if [[ -s "$LAST_STDERR_FILE" ]]; then
+                        curl_msg="$(tail -n 1 "$LAST_STDERR_FILE" | tr '\t\r\n' '   ')"
+                    fi
+                    local part_mb=$(( $(stat -c '%s' "${target_xz}.part" 2>/dev/null || echo 0) / 1048576 ))
+                    emit_err "Download failed at ${part_mb} MiB (curl rc=${curl_rc}): ${curl_msg:-connection interrupted}. Press Retry to resume."
+                fi
+                cleanup_helper_tmp
+                mv -f "${target_xz}.part" "$target_xz"
+            fi
+        fi
+    fi
+
+    emit_prog 78 "Verifying SHA-256 & MBR" "Checking full archive integrity..."
+    local got_sha
+    got_sha="$(sha256sum "$target_xz" | awk '{print $1}')"
+    if [[ -n "$expected_sha" && "$got_sha" != "$expected_sha" ]]; then
+        rm -f "$target_xz"
+        emit_err "SHA-256 verification failed! Expected ${expected_sha:0:12}..., got ${got_sha:0:12}..."
+    fi
+    expected_sha="$got_sha"
+
+    # Verify XZ stream header + valid MBR with FAT32 p1 and Linux p2
+    local mbr_tmp
+    mbr_tmp="$(mktemp)"
+    (xz -dc "$target_xz" 2>/dev/null || true) | dd of="$mbr_tmp" bs=512 count=1 2>/dev/null
+    local MBR_VALID=0 IMG_END_SECTORS=0 IMG_P2_SECTORS=0
+    eval "$(od -An -v -tu1 "$mbr_tmp" | awk '
+        { for (i = 1; i <= NF; i++) b[++n] = $i + 0; }
+        END {
+            if (n < 512 || b[511] != 85 || b[512] != 170) { print "MBR_VALID=0"; exit 0; }
+            p2_lba = b[462 + 8 + 1] + b[462 + 9 + 1]*256 + b[462 + 10 + 1]*65536 + b[462 + 11 + 1]*16777216;
+            p2_sec = b[462 + 12 + 1] + b[462 + 13 + 1]*256 + b[462 + 14 + 1]*65536 + b[462 + 15 + 1]*16777216;
+            printf "MBR_VALID=1\nIMG_P2_SECTORS=%.0f\nIMG_END_SECTORS=%.0f\n", p2_sec, (p2_lba + p2_sec);
+        }')"
+    rm -f "$mbr_tmp"
+    (( MBR_VALID == 1 && IMG_END_SECTORS > 0 )) || emit_err "Invalid MBR partition table inside .img.xz"
+
+    # Pre-check disk size before staging initramfs
+    local disk_bytes xz_bytes raw_bytes
+    disk_bytes="$(blockdev --getsize64 "$disk")"
+    xz_bytes="$(stat -c '%s' "$target_xz")"
+    raw_bytes=$(( IMG_END_SECTORS * 512 ))
+
+    if [[ "$mode" == "replace" ]]; then
+        if (( disk_bytes < raw_bytes + xz_bytes + 67108864 )); then
+            emit_err "SD card too small for Full Replace (need >= $(( (raw_bytes + xz_bytes + 67108864) / 1048576 )) MiB)"
+        fi
+    else
+        local root_used_mb
+        root_used_mb="$(df -BM / | awk 'NR==2 {gsub("M","",$3); print $3}')"
+        local min_stock_mb=$(( root_used_mb + 1200 ))
+        if (( stock_mb < min_stock_mb )); then
+            stock_mb="$min_stock_mb"
+        fi
+        local avail_p3_mb=$(( (disk_bytes / 1048576) - 513 - stock_mb ))
+        local min_kali_mb=$(( (IMG_P2_SECTORS / 2048) + 64 ))
+        if (( avail_p3_mb < min_kali_mb )); then
+            emit_err "Not enough space for Dual-Boot (Kali needs >=${min_kali_mb} MiB; free after Stock=${avail_p3_mb} MiB)"
+        fi
+    fi
+
+    # Build one-shot RAMdisk installer without permanently altering /etc/initramfs-tools
+    emit_prog 88 "Building RAMdisk installer" "Packing LCD UI + partition tools..."
+    [[ -d "$BOOT_DIR" && -w "$BOOT_DIR" ]] || emit_err "Boot partition $BOOT_DIR is not mounted writable"
+
+    local kver hook_dst premount_dst
+    kver="$(uname -r)"
+    hook_dst="/etc/initramfs-tools/hooks/zz-kali-cz-installer"
+    premount_dst="/etc/initramfs-tools/scripts/local-premount/zz-kali-cz-installer"
+
+    cleanup_hooks() {
+        rm -f "$hook_dst" "$premount_dst"
+    }
+    trap cleanup_hooks EXIT
+
+    install -m 0755 "$SELF_DIR/initramfs-hook" "$hook_dst"
+    install -m 0755 "$SELF_DIR/initramfs-local-premount" "$premount_dst"
+    mkinitramfs -o "$BOOT_DIR/initramfs-kali-installer.tmp" "$kver" >/dev/null
+    mv -f "$BOOT_DIR/initramfs-kali-installer.tmp" "$BOOT_DIR/initramfs-kali-installer"
+    cleanup_hooks
+    trap - EXIT
+
+    emit_prog 96 "Activating next-boot stage" "Saving Stock boot backup & plan..."
+    if [[ ! -f "$BOOT_DIR/config.stock.txt" ]]; then
+        cp -f "$BOOT_DIR/config.txt" "$BOOT_DIR/config.stock.txt"
+    fi
+    if [[ ! -f "$BOOT_DIR/cmdline.stock.txt" ]]; then
+        cp -f "$BOOT_DIR/cmdline.txt" "$BOOT_DIR/cmdline.stock.txt"
+    fi
+
+    # Compute path of target_xz relative to root mountpoint /
+    local xz_rel="${target_xz#/}"
+    cat > "$BOOT_DIR/kali-install.plan" <<EOF
+INSTALL_MODE="${mode}"
+INSTALL_DISK="${disk}"
+INSTALL_XZ_REL="/${xz_rel}"
+INSTALL_SHA256="${expected_sha}"
+INSTALL_STOCK_MB="${stock_mb}"
+INSTALL_TAG="${rel_tag}"
+EOF
+
+    {
+        grep -v -E '^[[:space:]]*(auto_initramfs=|initramfs )' "$BOOT_DIR/config.stock.txt" || true
+        echo ""
+        echo "[all]"
+        echo "auto_initramfs=0"
+        echo "initramfs initramfs-kali-installer followkernel"
+    } > "$BOOT_DIR/config.txt.tmp"
+
+    local base_cmd
+    base_cmd="$(tr -d '\r\n' < "$BOOT_DIR/cmdline.stock.txt" | sed 's/[[:space:]]*kali_cz_install=1//g')"
+    printf '%s kali_cz_install=1\n' "$base_cmd" > "$BOOT_DIR/cmdline.txt.tmp"
+
+    sync
+    mv -f "$BOOT_DIR/config.txt.tmp" "$BOOT_DIR/config.txt"
+    mv -f "$BOOT_DIR/cmdline.txt.tmp" "$BOOT_DIR/cmdline.txt"
+    sync
+
+    printf 'DONE\t100\tInstaller staged! Rebooting into RAMdisk...\n'
+    if (( no_reboot == 0 )); then
+        nohup sh -c 'sleep 1; systemctl reboot 2>/dev/null || reboot' </dev/null >/dev/null 2>&1 &
+    fi
+}
+
+cmd_boot_kali() {
+    require_root
+    local no_reboot=0
+    if [[ "${1:-}" == "--no-reboot" ]]; then
+        no_reboot=1
+    fi
+    "$ENGINE_SH" switch-os kali --boot-dir "$BOOT_DIR"
+    printf 'DONE\t100\tSwitched boot to Kali Cyberdeck\n'
+    if (( no_reboot == 0 )); then
+        nohup sh -c 'sleep 1; systemctl reboot 2>/dev/null || reboot' </dev/null >/dev/null 2>&1 &
+    fi
+}
+
+cmd_remove_dualboot() {
+    require_root
+    local disk
+    disk="$(detect_root_disk)"
+    emit_prog 25 "Removing Kali partition (p3)" "Restoring Stock boot & expanding p2..."
+    "$ENGINE_SH" remove-dualboot --disk "$disk" --boot-dir "$BOOT_DIR"
+    printf 'DONE\t100\tRemoved Kali Dual-Boot & reclaimed full SD card!\n'
+}
+
+cmd_cancel_stage() {
+    require_root
+    if [[ -f "$BOOT_DIR/config.stock.txt" ]]; then
+        cp -f "$BOOT_DIR/config.stock.txt" "$BOOT_DIR/config.txt.tmp"
+        mv -f "$BOOT_DIR/config.txt.tmp" "$BOOT_DIR/config.txt"
+    fi
+    if [[ -f "$BOOT_DIR/cmdline.stock.txt" ]]; then
+        cp -f "$BOOT_DIR/cmdline.stock.txt" "$BOOT_DIR/cmdline.txt.tmp"
+        mv -f "$BOOT_DIR/cmdline.txt.tmp" "$BOOT_DIR/cmdline.txt"
+    fi
+    rm -f "$BOOT_DIR/initramfs-kali-installer" "$BOOT_DIR/kali-install.plan"
+    sync
+    printf 'DONE\t100\tCancelled staged installer\n'
+}
+
+SUB="${1:-}"
+[[ -n "$SUB" ]] || emit_err "Usage: $0 <probe|check-release|download-and-stage|boot-kali|remove-dualboot|cancel-stage>"
+shift
+
+case "$SUB" in
+    probe)              cmd_probe "$@" ;;
+    check-release)      cmd_check_release "$@" ;;
+    download-and-stage) cmd_download_and_stage "$@" ;;
+    boot-kali)          cmd_boot_kali "$@" ;;
+    remove-dualboot)    cmd_remove_dualboot "$@" ;;
+    cancel-stage)       cmd_cancel_stage "$@" ;;
+    *) emit_err "Unknown command: $SUB" ;;
+esac
