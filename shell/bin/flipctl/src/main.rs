@@ -327,7 +327,6 @@ mod demo {
         Stealth,
         WebKvm,
         CapUart,
-        SwitchApplaunch,
         FbApp {
             prog: &'static str,
             args: &'static [&'static str],
@@ -439,6 +438,7 @@ mod demo {
             Row { label: "IR Transceiver", icon: 0, frames: 1, stat: Stat::None, act: Act::HostApp("ir-arsenal") },
             Row { label: "Voice Recorder", icon: 0, frames: 1, stat: Stat::None, act: Act::HostApp("voice-recorder") },
             Row { label: "BT/USB HID Pad", icon: 0, frames: 1, stat: Stat::None, act: Act::HostApp("bt-hid-remote") },
+            Row { label: "M5 Launcher & Store", icon: 0, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch", args: &[], check_bin: Some("/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch") } },
             Row { label: "Camera (IMX219)", icon: 0, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/bin/camera_app", args: &[], check_bin: Some("/usr/bin/camera_app") } },
             Row { label: "Compass (BMM150)", icon: 0, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/share/APPLaunch/bin/M5CardputerZero-Compass", args: &[], check_bin: Some("/usr/share/APPLaunch/bin/M5CardputerZero-Compass") } },
             Row { label: "IR Remote", icon: 0, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/share/APPLaunch/bin/M5CardputerZero-IR-Remote", args: &[], check_bin: Some("/usr/share/APPLaunch/bin/M5CardputerZero-IR-Remote") } },
@@ -449,7 +449,6 @@ mod demo {
             Row { label: "SubG Chat", icon: 0, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/bin/sudo", args: &["-n", "--", "/usr/share/APPLaunch/bin/M5CardputerZero-Cap-CC1101-SubG-Chat"], check_bin: Some("/usr/share/APPLaunch/bin/M5CardputerZero-Cap-CC1101-SubG-Chat") } },
             Row { label: "Recorder", icon: 0, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/share/APPLaunch/bin/M5CardputerZero-Recorder", args: &[], check_bin: Some("/usr/share/APPLaunch/bin/M5CardputerZero-Recorder") } },
             Row { label: "M5 Files", icon: 0, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/share/APPLaunch/bin/M5CardputerZero-Files", args: &[], check_bin: Some("/usr/share/APPLaunch/bin/M5CardputerZero-Files") } },
-            Row { label: "M5 APPLaunch", icon: 0, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch", args: &[], check_bin: Some("/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch") } },
         ],
     };
 
@@ -501,7 +500,7 @@ mod demo {
             Row { label: "LED Brightness", icon: 0, frames: 1, stat: Stat::None, act: Act::Sub(&LEDS) },
             Row { label: "App Manager", icon: 0, frames: 1, stat: Stat::None, act: Act::Manager },
             Row { label: "OS Profiles", icon: 0, frames: 1, stat: Stat::None, act: Act::Boot },
-            Row { label: "Switch to M5 UI", icon: 0, frames: 1, stat: Stat::None, act: Act::SwitchApplaunch },
+            Row { label: "Open M5 Launcher", icon: 0, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch", args: &[], check_bin: Some("/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch") } },
             Row { label: "Reboot", icon: 0, frames: 1, stat: Stat::None, act: Act::Reboot },
             Row { label: "Shutdown", icon: 0, frames: 1, stat: Stat::None, act: Act::Shutdown },
         ],
@@ -526,6 +525,7 @@ mod demo {
             Row { label: "Cardputer HW", icon: 1, frames: 1, stat: Stat::None, act: Act::Sub(&HARDWARE) },
             Row { label: "Network", icon: 5, frames: 10, stat: Stat::None, act: Act::Sub(&NETWORK) },
             Row { label: "Apps", icon: 3, frames: 9, stat: Stat::None, act: Act::Apps },
+            Row { label: "M5 Launcher", icon: 3, frames: 9, stat: Stat::None, act: Act::FbApp { prog: "/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch", args: &[], check_bin: Some("/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch") } },
             Row { label: "OS Profiles", icon: 2, frames: 1, stat: Stat::None, act: Act::Boot },
             Row { label: "Settings", icon: 7, frames: 10, stat: Stat::None, act: Act::Sub(&SETTINGS) },
         ],
@@ -3056,6 +3056,13 @@ fn run_fb_app(
 
     #[cfg(feature = "remote")]
     drop(fb_file);
+    flipper_ui::app::stop_group(child.id());
+    if prog.ends_with("M5CardputerZero-APPLaunch") {
+        // Guard against in-launcher APPLaunch self-updates (`postinst` starts APPLaunch.service)
+        let _ = Command::new("sudo")
+            .args(["-n", "/usr/local/bin/cz-ui-mode", "sanitize"])
+            .status();
+    }
     if let Some(ui) = uinput.as_mut() {
         ui.release_all();
     }
@@ -9378,16 +9385,6 @@ fn panel(
                         }
                         demo::Act::LockScreen => {
                             want_lock_now = true;
-                        }
-                        demo::Act::SwitchApplaunch => {
-                            eprintln!("action         switching primary UI to M5 APPLaunch");
-                            let _ = std::thread::Builder::new()
-                                .name("cz-ui-switch".into())
-                                .spawn(|| {
-                                    let _ = std::process::Command::new("sudo")
-                                        .args(["-n", "/usr/local/bin/cz-ui-mode", "applaunch"])
-                                        .status();
-                                });
                         }
                         demo::Act::Nothing
                         | demo::Act::Airplane

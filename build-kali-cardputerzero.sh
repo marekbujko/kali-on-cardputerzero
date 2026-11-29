@@ -39,7 +39,6 @@ OUT_IMG="$OUT_DIR/$IMG_NAME"
 IMG_SIZE="${IMG_SIZE:-7G}"
 BOOT_MB="${BOOT_MB:-512}"
 ROOT_FS="${ROOT_FS:-ext4}"
-DEFAULT_UI="${DEFAULT_UI:-czctl}"
 BUILD_ID="${BUILD_ID:-1}"
 BTRFS_BUILD_OPTS="${BTRFS_BUILD_OPTS:-compress=zstd:3,noatime,ssd,space_cache=v2}"
 BTRFS_RUNTIME_OPTS="${BTRFS_RUNTIME_OPTS:-compress=zstd:3,noatime,ssd,space_cache=v2}"
@@ -223,7 +222,6 @@ kernel_img_version() {
 stage_check() {
     (( CHECK_DONE )) && return 0
     [[ "$ROOT_FS" == "btrfs" || "$ROOT_FS" == "ext4" ]] || err "ROOT_FS must be 'btrfs' or 'ext4' (got '$ROOT_FS')"
-    [[ "$DEFAULT_UI" == "czctl" || "$DEFAULT_UI" == "applaunch" ]] || err "DEFAULT_UI must be 'czctl' or 'applaunch' (got '$DEFAULT_UI')"
 
     if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != "root" ]]; then
         local sudo_home
@@ -1084,7 +1082,6 @@ ld_extra=""
 [ "$s" = "camera" ] && ld_extra="$RPI_LIBCAMERA_DIR/usr/lib/aarch64-linux-gnu"
 bins="$(dpkg -L "$p" 2>/dev/null | grep -E '^/usr/(bin|sbin|share/.*/bin)/' || true)"
 [ "$s" = "camera" ] && [ -f /usr/lib/cz-kali/camera_app.real ] && bins="$bins /usr/lib/cz-kali/camera_app.real"
-[ "$s" = "launcher" ] && [ -f /usr/lib/cz-kali/M5CardputerZero-APPLaunch.m5 ] && bins="$bins /usr/lib/cz-kali/M5CardputerZero-APPLaunch.m5"
 for bin in $bins; do
     [ -f "$bin" ] && [ -x "$bin" ] || continue
     if file "$bin" | grep -q 'ELF 64-bit'; then
@@ -1112,7 +1109,7 @@ CHROOT
     done < "$WORK_DIR/apps-manifest.txt"
 
     run_chroot <<'CHROOT'
-# Remove excluded default packages if present
+# Remove excluded standalone demo packages if present (keep stock APPLaunch & ZClaw intact)
 dpkg --purge \
     m5cardputerzero-music \
     m5cardputerzero-piano \
@@ -1121,25 +1118,23 @@ rm -f /usr/share/APPLaunch/applications/music.desktop \
       /usr/share/APPLaunch/applications/piano.desktop \
       /usr/share/APPLaunch/applications/keyboard-guide.desktop
 
-# Divert ZClaw, preinstalled-desktop-apps.tsv, M5CardputerZero-APPLaunch, and camera_app
+# Clean up any legacy APPLaunch / ZClaw diversions if re-running stage_apps over an older work tree
 mkdir -p /usr/lib/cz-kali
-for zf in /usr/share/APPLaunch/applications/zclaw.desktop \
-          /usr/share/APPLaunch/bin/ZClaw \
-          /usr/share/APPLaunch/preinstalled-desktop-apps.tsv; do
-    base="$(basename "$zf")"
-    if ! dpkg-divert --list "$zf" | grep -q "$zf"; then
-        dpkg-divert --local --rename --divert "/usr/lib/cz-kali/${base}.disabled" --add "$zf"
+for leg_pair in \
+    "/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch:/usr/lib/cz-kali/M5CardputerZero-APPLaunch.m5" \
+    "/usr/share/APPLaunch/applications/zclaw.desktop:/usr/lib/cz-kali/zclaw.desktop.disabled" \
+    "/usr/share/APPLaunch/bin/ZClaw:/usr/lib/cz-kali/ZClaw.disabled" \
+    "/usr/share/APPLaunch/preinstalled-desktop-apps.tsv:/usr/lib/cz-kali/preinstalled-desktop-apps.tsv.disabled" \
+    "/usr/share/APPLaunch/share/images/logo_lcd.png:/usr/lib/cz-kali/logo_lcd.png.m5" \
+    "/usr/share/APPLaunch/share/images/lockscreen.png:/usr/lib/cz-kali/lockscreen.png.m5"; do
+    orig_p="${leg_pair%%:*}"
+    div_p="${leg_pair##*:}"
+    if dpkg-divert --list "$orig_p" 2>/dev/null | grep -q "$orig_p"; then
+        rm -f "$orig_p"
+        dpkg-divert --local --rename --remove "$orig_p" || true
     fi
+    rm -f "$div_p"
 done
-rm -f /usr/share/APPLaunch/applications/zclaw.desktop /usr/share/APPLaunch/bin/ZClaw
-printf '# filename\tName\tIcon\tExec\tTerminal\tSysplause\n' > /usr/share/APPLaunch/preinstalled-desktop-apps.tsv
-
-if ! dpkg-divert --list /usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch | grep -q M5CardputerZero-APPLaunch; then
-    dpkg-divert --local --rename \
-        --divert /usr/lib/cz-kali/M5CardputerZero-APPLaunch.m5 \
-        --add /usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch
-fi
-cp -a /usr/lib/cz-kali/M5CardputerZero-APPLaunch.m5 /usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch
 
 if ! dpkg-divert --list /usr/bin/camera_app | grep -q '/usr/bin/camera_app'; then
     dpkg-divert --local --rename --divert /usr/lib/cz-kali/camera_app.real --add /usr/bin/camera_app
@@ -1157,18 +1152,12 @@ rm -rf /var/cache/cz-build/apps /usr/src/cz-kali
 apt-get clean
 CHROOT
 
-    # Enable systemd user lingering for kali (UID 1000) so PipeWire & optional user units start at boot
+    # Enable systemd user lingering for kali (UID 1000) for PipeWire, while keeping
+    # APPLaunch.service strictly on-demand (applaunch postinst enables it offline; strip that link)
     install -d "$MNT_ROOT/var/lib/systemd/linger"
     : > "$MNT_ROOT/var/lib/systemd/linger/kali"
     rm -f "$MNT_ROOT/etc/systemd/user/default.target.wants/APPLaunch.service" \
           "$MNT_ROOT/home/kali/.config/systemd/user/default.target.wants/APPLaunch.service"
-
-    if [[ "$DEFAULT_UI" == "applaunch" ]]; then
-        install -d -m 755 -o 1000 -g 1000 "$MNT_ROOT/home/kali/.config/systemd/user/default.target.wants"
-        ln -sfn /usr/lib/systemd/user/APPLaunch.service \
-            "$MNT_ROOT/home/kali/.config/systemd/user/default.target.wants/APPLaunch.service"
-        chown -h 1000:1000 "$MNT_ROOT/home/kali/.config/systemd/user/default.target.wants/APPLaunch.service"
-    fi
 
     # Prevent race between APPLaunch startup and udev creating keypad/LCD nodes,
     # export LV_LINUX_FBDEV_DEVICE=/dev/fb_lcd to all child LVGL apps, and stop
@@ -1401,15 +1390,10 @@ CZ_BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 CZ_IMAGE_EPOCH="1"
 CZ_KERNEL_ABI="${LOCKED_KVER:-6.18.39+rpt-rpi-v8}"
 EOF
-    if [[ "$DEFAULT_UI" == "czctl" ]]; then
-        rm -f "$MNT_ROOT/home/kali/.config/systemd/user/default.target.wants/APPLaunch.service" \
-              "$MNT_ROOT/etc/systemd/user/default.target.wants/APPLaunch.service"
-        ln -sfn /etc/systemd/system/czctl.service "$MNT_ROOT/etc/systemd/system/multi-user.target.wants/czctl.service"
-        ln -sfn /etc/systemd/system/czctl.service "$MNT_ROOT/etc/systemd/system/graphical.target.wants/czctl.service"
-    else
-        rm -f "$MNT_ROOT/etc/systemd/system/multi-user.target.wants/czctl.service" \
-              "$MNT_ROOT/etc/systemd/system/graphical.target.wants/czctl.service"
-    fi
+    rm -f "$MNT_ROOT/home/kali/.config/systemd/user/default.target.wants/APPLaunch.service" \
+          "$MNT_ROOT/etc/systemd/user/default.target.wants/APPLaunch.service"
+    ln -sfn /etc/systemd/system/czctl.service "$MNT_ROOT/etc/systemd/system/multi-user.target.wants/czctl.service"
+    ln -sfn /etc/systemd/system/czctl.service "$MNT_ROOT/etc/systemd/system/graphical.target.wants/czctl.service"
 
     # Install Kali monstart / monstop wireless monitor mode helpers (auto-selects external USB Wi-Fi if present)
     cat > "$MNT_ROOT/usr/local/bin/monstart" <<'EOF'
@@ -1442,37 +1426,21 @@ iw dev
 EOF
     chmod 755 "$MNT_ROOT/usr/local/bin/monstart" "$MNT_ROOT/usr/local/bin/monstop"
 
-    # Generate icons, .desktop files (incl. kali-czctl.desktop), preinstalled-desktop-apps.tsv, config.json & carousel sort order
+    # Configure stock M5 APPLaunch + crisp Kali Cyberdeck return card (kali-czctl.desktop)
     python3 "$SCRIPT_DIR/scripts/configure-kali-launcher.py" "$MNT_ROOT"
     chown -R 1000:1000 "$MNT_ROOT/home/kali/.config"
 
-    ok "czctl shell, 12 Wayland apps, USB OTG Arsenal, C utilities & APPLaunch installed"
+    ok "czctl shell, 12 Wayland apps, USB OTG Arsenal, C utilities & on-demand stock M5 APPLaunch installed"
 }
 
 # ─── Stage 09: Boot Partition Configuration (config.txt, cmdline.txt, splash) ─
 stage_boot() {
     log "Writing /boot/firmware/config.txt, cmdline.txt & Kali Linux LCD boot splash"
 
-    # Divert APPLaunch's M5Stack startup logo & lockscreen so upgrades preserve Kali branding
-    run_chroot <<'CHROOT'
-mkdir -p /usr/lib/cz-kali
-for img in /usr/share/APPLaunch/share/images/logo_lcd.png \
-           /usr/share/APPLaunch/share/images/lockscreen.png; do
-    base="$(basename "$img")"
-    if [ -e "$img" ] && ! dpkg-divert --list "$img" | grep -q "$img"; then
-        dpkg-divert --local --rename --divert "/usr/lib/cz-kali/${base}.m5" --add "$img"
-    fi
-done
-CHROOT
-
     python3 "$SCRIPT_DIR/scripts/gen-kali-splash.py" \
         --emblem "$MNT_ROOT/usr/share/icons/desktop-base/256x256/emblems/emblem-kali.png" \
-        --bmp "$MNT_BOOT/splash.bmp" \
-        --logo-png "$MNT_ROOT/usr/share/APPLaunch/share/images/logo_lcd.png" \
-        --lock-png "$MNT_ROOT/usr/share/APPLaunch/share/images/lockscreen.png"
-    chmod 644 "$MNT_BOOT/splash.bmp" \
-              "$MNT_ROOT/usr/share/APPLaunch/share/images/logo_lcd.png" \
-              "$MNT_ROOT/usr/share/APPLaunch/share/images/lockscreen.png"
+        --bmp "$MNT_BOOT/splash.bmp"
+    chmod 644 "$MNT_BOOT/splash.bmp"
 
     # Ensure fb_load.service renders /boot/firmware/splash.bmp onto /dev/dri/cardputer-zero-internal
     install -d "$MNT_ROOT/etc/systemd/system/fb_load.service.d"
@@ -2386,7 +2354,8 @@ CHROOT
     vcheck "[[ -f '$MNT_ROOT/etc/X11/xorg.conf.d/98-vc4-no-glamor.conf' ]]" "Missing X11 no-glamor config"
     vcheck "[[ -f '$MNT_ROOT/etc/systemd/system/lightdm.service.d/hdmi-on-demand.conf' && -f '$MNT_ROOT/etc/systemd/system/cz-hdmi-hotplug.service' && -f '$MNT_ROOT/etc/default/cz-hdmi-desktop' ]]" "Missing on-demand HDMI desktop units/config"
     vcheck "[[ -f '$MNT_ROOT/var/lib/systemd/linger/kali' ]]" "Missing systemd linger for kali"
-    vcheck "[[ -x '$MNT_ROOT/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch' && -f '$MNT_ROOT/usr/lib/cz-kali/M5CardputerZero-APPLaunch.m5' ]] && ! cmp -s '$MNT_ROOT/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch' '$MNT_ROOT/usr/lib/cz-kali/M5CardputerZero-APPLaunch.m5'" "APPLaunch missing or sort/power patch not applied"
+    vcheck "[[ -x '$MNT_ROOT/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch' && ! -e '$MNT_ROOT/usr/lib/cz-kali/M5CardputerZero-APPLaunch.m5' ]]" "APPLaunch missing or still diverted/patched"
+    vcheck "[[ -L '$MNT_ROOT/etc/systemd/system/multi-user.target.wants/czctl.service' && ! -e '$MNT_ROOT/home/kali/.config/systemd/user/default.target.wants/APPLaunch.service' && ! -e '$MNT_ROOT/etc/systemd/user/default.target.wants/APPLaunch.service' ]]" "czctl.service must be boot UI and APPLaunch.service must stay on-demand"
     vcheck "[[ -f '$MNT_ROOT/usr/lib/cz-kali/libcz_fb_lcd.so' ]]" "Missing libcz_fb_lcd.so"
     vcheck "grep -q 'LV_LINUX_FBDEV_DEVICE=/dev/fb_lcd' '$MNT_ROOT/etc/systemd/user/APPLaunch.service.d/wait-for-udev.conf' && grep -q 'stop fb_load.service' '$MNT_ROOT/etc/systemd/user/APPLaunch.service.d/wait-for-udev.conf'" "APPLaunch drop-in missing LV_LINUX_FBDEV_DEVICE or fb_load stop"
     vcheck "[[ -x '$MNT_ROOT/usr/bin/camera_app' ]] && grep -q '$RPI_LIBCAMERA_DIR' '$MNT_ROOT/usr/bin/camera_app' && grep -q 'CAMERA_APP_FB_DEVICE' '$MNT_ROOT/usr/bin/camera_app' && grep -q 'CAMERA_APP_KEYBOARD_GRAB' '$MNT_ROOT/usr/bin/camera_app'" "Camera wrapper missing libcamera path or fb_lcd/grab vars"
@@ -2437,12 +2406,10 @@ CHROOT
     for kbin in cz-sysmon cz-term cz-term80 cz-wifiscan cz-lanscan cz-pktsniff cz-usbgadget cz-kali-menu cz-kali-pkgs cz-usb-gadget cz-flipper-gadget cz-badusb cz-ui-mode cz-hw-status cz-hdmi-hotplug cz-stealth cz-ota cz-cap-uart monstart monstop; do
         vcheck "[[ -x '$MNT_ROOT/usr/local/bin/$kbin' ]]" "Missing helper binary/script: /usr/local/bin/$kbin"
     done
-    for kdt in kali-wifi.desktop kali-term80.desktop kali-zsh.desktop kali-menu.desktop kali-btop.desktop kali-lanscan.desktop kali-pktsniff.desktop kali-usbgadget.desktop kali-pkgs.desktop kali-czctl.desktop; do
-        vcheck "[[ -f '$MNT_ROOT/usr/share/APPLaunch/applications/$kdt' ]] && grep -q '^${kdt}	' '$MNT_ROOT/usr/share/APPLaunch/preinstalled-desktop-apps.tsv'" "Launcher app missing or not registered in preinstalled-desktop-apps.tsv: $kdt"
+    for leg_dt in kali-wifi.desktop kali-term80.desktop kali-zsh.desktop kali-menu.desktop kali-btop.desktop kali-lanscan.desktop kali-pktsniff.desktop kali-usbgadget.desktop kali-pkgs.desktop; do
+        vcheck "[[ ! -e '$MNT_ROOT/usr/share/APPLaunch/applications/$leg_dt' ]]" "Legacy Kali launcher card still present in APPLaunch: $leg_dt"
     done
-    for enabled_key in app_desktop_kali_wifi_desktop_84940702 app_desktop_kali_term80_desktop_127bc199 app_desktop_kali_zsh_desktop_0f623300 app_desktop_kali_menu_desktop_6439a2fc app_desktop_kali_btop_desktop_1e5276de app_desktop_kali_lanscan_desktop_e2c9f473 app_desktop_kali_pktsniff_desktop_2c852172 app_desktop_kali_usbgadget_desktop_1923607b app_desktop_kali_pkgs_desktop_cce61bf0; do
-        vcheck "grep -q '\"$enabled_key\": 1' '$MNT_ROOT/home/kali/.config/cardputerzero/config.json'" "App toggle missing in config.json: $enabled_key"
-    done
+    vcheck "[[ -f '$MNT_ROOT/usr/share/APPLaunch/applications/kali-czctl.desktop' && -f '$MNT_ROOT/usr/share/APPLaunch/share/images/kali_czctl_100.png' ]]" "Missing Kali Cyberdeck return card/icon in APPLaunch"
     vcheck "grep -qE '\"app_desktop_kali_czctl_desktop_[0-9a-f]{8}\": 1' '$MNT_ROOT/home/kali/.config/cardputerzero/config.json'" "kali-czctl.desktop toggle missing in config.json"
 
     if [[ "$ROOT_FS" == "btrfs" ]]; then
@@ -2467,18 +2434,15 @@ CHROOT
     fi
     vcheck "[[ \"\$(stat -c '%u:%g' '$MNT_ROOT/home/kali/.config/cardputerzero/config.json')\" == '1000:1000' ]]" "config.json not owned by 1000:1000 (kali:kali)"
     vcheck "! dpkg_installed m5cardputerzero-piano && ! dpkg_installed m5cardputerzero-music && ! dpkg_installed m5cardputerzero-keyboard-guide" "Excluded demo packages still installed"
-    for removed_dt in zclaw.desktop piano.desktop music.desktop keyboard-guide.desktop; do
+    for removed_dt in piano.desktop music.desktop keyboard-guide.desktop; do
         vcheck "[[ ! -e '$MNT_ROOT/usr/share/APPLaunch/applications/$removed_dt' ]]" "Excluded desktop entry still present: $removed_dt"
     done
-    vcheck "! grep -q 'zclaw.desktop' '$MNT_ROOT/usr/share/APPLaunch/preinstalled-desktop-apps.tsv'" "zclaw still listed in preinstalled-desktop-apps.tsv"
-    for disabled_key in app_Python app_Game app_Tank app_Math; do
-        vcheck "grep -q '\"$disabled_key\": 0' '$MNT_ROOT/home/kali/.config/cardputerzero/config.json'" "Built-in app not disabled in config.json: $disabled_key"
-    done
+    vcheck "[[ -f '$MNT_ROOT/usr/share/APPLaunch/applications/zclaw.desktop' && -x '$MNT_ROOT/usr/share/APPLaunch/bin/ZClaw' ]] && grep -q '^zclaw.desktop	' '$MNT_ROOT/usr/share/APPLaunch/preinstalled-desktop-apps.tsv'" "Stock ZClaw missing from APPLaunch"
     local m5_splash_sha=""
     [[ -f "$CACHE_DIR/pigen/splash.bmp" ]] && m5_splash_sha="$(sha256sum "$CACHE_DIR/pigen/splash.bmp" | awk '{print $1}')"
     vcheck "[[ \"\$(stat -c '%s' '$MNT_BOOT/splash.bmp')\" == '108866' ]] && [[ \"\$(sha256sum '$MNT_BOOT/splash.bmp' | awk '{print \$1}')\" != '$m5_splash_sha' ]]" "Kali splash.bmp invalid"
     vcheck "grep -q '/boot/firmware/splash.bmp /dev/dri/cardputer-zero-internal' '$MNT_ROOT/etc/systemd/system/fb_load.service.d/kali-splash.conf'" "fb_load.service missing Kali splash override"
-    vcheck "[[ -f '$MNT_ROOT/usr/share/APPLaunch/share/images/logo_lcd.png' && -f '$MNT_ROOT/usr/lib/cz-kali/logo_lcd.png.m5' ]]" "APPLaunch logo_lcd.png not replaced/diverted"
+    vcheck "[[ -f '$MNT_ROOT/usr/share/APPLaunch/share/images/logo_lcd.png' && ! -e '$MNT_ROOT/usr/lib/cz-kali/logo_lcd.png.m5' ]]" "Stock APPLaunch logo_lcd.png missing or still diverted"
     vcheck "[[ ! -e '$MNT_ROOT/usr/sbin/policy-rc.d' ]]" "policy-rc.d left behind in rootfs"
 
     for d in / /usr /usr/bin /usr/sbin /usr/lib /lib /etc /var /var/lib /run /home; do

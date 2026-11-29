@@ -414,17 +414,19 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--emblem", required=True)
     ap.add_argument("--bmp", required=True)
-    ap.add_argument("--logo-png", required=True)
-    ap.add_argument("--lock-png", required=True)
+    ap.add_argument("--logo-png", required=False, default="")
+    ap.add_argument("--lock-png", required=False, default="")
     args = ap.parse_args()
 
     ew, eh, ergba = decode_png_rgba(args.emblem)
     splash = render_splash_canvas(ew, eh, ergba)
-    write_png_rgb(args.logo_png, splash)
     write_fbload_bmp(args.bmp, splash)
+    if args.logo_png:
+        write_png_rgb(args.logo_png, splash)
 
-    lock = render_lockscreen_canvas(ew, eh, ergba)
-    write_png_rgb(args.lock_png, lock)
+    if args.lock_png:
+        lock = render_lockscreen_canvas(ew, eh, ergba)
+        write_png_rgb(args.lock_png, lock)
 
 
 if __name__ == "__main__":

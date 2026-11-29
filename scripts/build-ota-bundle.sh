@@ -287,13 +287,34 @@ ln -sfn /etc/systemd/system/czctl.service /etc/systemd/system/flipctl.service
     ln -sfn /etc/systemd/system/cz-stealth.service /etc/systemd/system/multi-user.target.wants/cz-stealth.service
 [[ -f /etc/systemd/system/cz-ui-ensure.service ]] && \
     ln -sfn /etc/systemd/system/cz-ui-ensure.service /etc/systemd/system/multi-user.target.wants/cz-ui-ensure.service
-if [[ ! -L /etc/systemd/system/multi-user.target.wants/czctl.service ]] && \
-   [[ ! -L /home/kali/.config/systemd/user/default.target.wants/APPLaunch.service ]] && \
-   [[ ! -L /etc/systemd/user/default.target.wants/APPLaunch.service ]]; then
-    install -d -m 755 /etc/systemd/system/graphical.target.wants
-    ln -sfn /etc/systemd/system/czctl.service /etc/systemd/system/multi-user.target.wants/czctl.service
-    ln -sfn /etc/systemd/system/czctl.service /etc/systemd/system/graphical.target.wants/czctl.service
+
+# Restore stock M5 APPLaunch binary, ZClaw, and splash assets if upgrading from an earlier modded build
+for leg_pair in \
+    "/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch:/usr/lib/cz-kali/M5CardputerZero-APPLaunch.m5" \
+    "/usr/share/APPLaunch/applications/zclaw.desktop:/usr/lib/cz-kali/zclaw.desktop.disabled" \
+    "/usr/share/APPLaunch/bin/ZClaw:/usr/lib/cz-kali/ZClaw.disabled" \
+    "/usr/share/APPLaunch/preinstalled-desktop-apps.tsv:/usr/lib/cz-kali/preinstalled-desktop-apps.tsv.disabled" \
+    "/usr/share/APPLaunch/share/images/logo_lcd.png:/usr/lib/cz-kali/logo_lcd.png.m5" \
+    "/usr/share/APPLaunch/share/images/lockscreen.png:/usr/lib/cz-kali/lockscreen.png.m5"; do
+    orig_p="${leg_pair%%:*}"
+    div_p="${leg_pair##*:}"
+    if dpkg-divert --list "$orig_p" 2>/dev/null | grep -q "$orig_p"; then
+        rm -f "$orig_p"
+        dpkg-divert --local --rename --remove "$orig_p" >/dev/null 2>&1 || true
+    elif [[ -f "$div_p" ]]; then
+        cp -a "$div_p" "$orig_p" 2>/dev/null || true
+        rm -f "$div_p"
+    fi
+done
+if [[ -d /usr/share/APPLaunch && -f /usr/share/czctl/ota-tools/configure-kali-launcher.py ]]; then
+    python3 /usr/share/czctl/ota-tools/configure-kali-launcher.py / >/dev/null 2>&1 || true
+    id kali >/dev/null 2>&1 && chown -R kali:kali /home/kali/.config 2>/dev/null || true
 fi
+
+install -d -m 755 /etc/systemd/system/graphical.target.wants
+ln -sfn /etc/systemd/system/czctl.service /etc/systemd/system/multi-user.target.wants/czctl.service
+ln -sfn /etc/systemd/system/czctl.service /etc/systemd/system/graphical.target.wants/czctl.service
+[[ -x /usr/local/bin/cz-ui-mode ]] && /usr/local/bin/cz-ui-mode sanitize >/dev/null 2>&1 || true
 sysctl --system >/dev/null 2>&1 || sysctl -qw "net.ipv4.ping_group_range=0 2147483647" 2>/dev/null || true
 if [[ -x /usr/bin/ping ]] && command -v setcap >/dev/null 2>&1; then
     setcap cap_net_raw+ep /usr/bin/ping 2>/dev/null || true

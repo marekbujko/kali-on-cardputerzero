@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# cz-ui-mode - Switch M5Stack CardputerZero primary 320x170 LCD shell between:
-#   czctl     - Kali Cyberdeck Shell (default; alias: flipctl)
-#   applaunch - Official M5Stack APPLaunch carousel (includes Kali Deck card)
-#   ensure    - Boot self-heal: restore czctl if neither primary LCD UI is enabled
+# cz-ui-mode - Manage Kali Cyberdeck Shell (czctl, primary boot UI) and
+#              on-demand M5Stack APPLaunch secondary sessions:
+#   czctl     - Return to / activate Kali Cyberdeck Shell (default boot UI; alias: flipctl)
+#   applaunch - Launch a temporary on-demand M5 APPLaunch session (keeps czctl as boot UI)
+#   sanitize  - Ensure APPLaunch.service is disabled/stopped while czctl owns the panel
+#   ensure    - Boot self-heal: enforce czctl.service active and APPLaunch.service disabled
 #   status    - Show active LCD owner, Stealth Mode, and :8899 Web KVM state
 
 set -euo pipefail
@@ -14,7 +16,7 @@ require_root() {
 }
 
 # Escape czctl.service / flipctl.service / APPLaunch.service cgroups before stopping
-# any UI service so systemd's control-group SIGTERM never kills this switcher mid-flight.
+# any UI process/service so systemd's control-group SIGTERM never kills this helper mid-flight.
 detach_from_ui_cgroup() {
     [[ "${CZ_UI_DETACHED:-0}" == "1" ]] && return 0
     local cg=""
@@ -54,6 +56,7 @@ user_systemctl() {
     fi
     local uid
     uid="$(id -u kali)"
+    [[ -S "/run/user/${uid}/bus" ]] || return 1
     if [[ $EUID -eq "$uid" ]]; then
         env \
             HOME=/home/kali \
@@ -95,25 +98,6 @@ enable_czctl_links() {
     ln -sfn /etc/systemd/system/czctl.service /etc/systemd/system/graphical.target.wants/czctl.service
 }
 
-disable_czctl_links() {
-    rm -f /etc/systemd/system/flipctl.service \
-          /etc/systemd/system/multi-user.target.wants/czctl.service \
-          /etc/systemd/system/graphical.target.wants/czctl.service \
-          /etc/systemd/system/multi-user.target.wants/flipctl.service \
-          /etc/systemd/system/graphical.target.wants/flipctl.service
-}
-
-enable_applaunch_links() {
-    install -d -m 755 -o kali -g kali \
-        /home/kali/.config \
-        /home/kali/.config/systemd \
-        /home/kali/.config/systemd/user \
-        /home/kali/.config/systemd/user/default.target.wants
-    ln -sfn /usr/lib/systemd/user/APPLaunch.service \
-        /home/kali/.config/systemd/user/default.target.wants/APPLaunch.service
-    chown -h kali:kali /home/kali/.config/systemd/user/default.target.wants/APPLaunch.service
-}
-
 disable_applaunch_links() {
     rm -f /home/kali/.config/systemd/user/default.target.wants/APPLaunch.service \
           /etc/systemd/user/default.target.wants/APPLaunch.service
@@ -127,6 +111,36 @@ czctl_is_enabled() {
 applaunch_is_enabled() {
     [[ -L /home/kali/.config/systemd/user/default.target.wants/APPLaunch.service ]] || \
     [[ -L /etc/systemd/user/default.target.wants/APPLaunch.service ]]
+}
+
+ensure_return_card() {
+    if [[ -d /usr/share/APPLaunch && ! -f /usr/share/APPLaunch/applications/kali-czctl.desktop ]] && \
+       [[ -f /usr/share/czctl/ota-tools/configure-kali-launcher.py ]]; then
+        python3 /usr/share/czctl/ota-tools/configure-kali-launcher.py / >/dev/null 2>&1 || true
+        id kali >/dev/null 2>&1 && chown -R kali:kali /home/kali/.config 2>/dev/null || true
+    fi
+}
+
+stop_applaunch_processes() {
+    disable_applaunch_links
+    user_systemctl daemon-reload 2>/dev/null || true
+    user_systemctl stop APPLaunch.service 2>/dev/null || true
+    if pgrep -f '^/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch' >/dev/null 2>&1; then
+        pkill -TERM -f '^/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch' 2>/dev/null || true
+        local i
+        for i in 1 2 3 4 5 6 7 8; do
+            pgrep -f '^/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch' >/dev/null 2>&1 || break
+            sleep 0.1
+        done
+        pkill -KILL -f '^/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch' 2>/dev/null || true
+    fi
+}
+
+sanitize_applaunch_service() {
+    disable_applaunch_links
+    user_systemctl daemon-reload 2>/dev/null || true
+    user_systemctl stop APPLaunch.service 2>/dev/null || true
+    ensure_return_card
 }
 
 web_kvm_summary() {
@@ -158,63 +172,49 @@ web_kvm_summary() {
 }
 
 switch_to_czctl() {
-    # Fast path when APPLaunch was opened temporarily as a foreground child of czctl
-    if systemctl is-active --quiet czctl.service 2>/dev/null && \
-       ! (user_systemctl is-active --quiet APPLaunch.service 2>/dev/null) && \
-       pgrep -f '^/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch' >/dev/null 2>&1; then
-        enable_czctl_links
-        disable_applaunch_links
-        systemctl daemon-reload 2>/dev/null || true
-        user_systemctl daemon-reload 2>/dev/null || true
-        pkill -f '^/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch' 2>/dev/null || true
+    local was_active=0
+    systemctl is-active --quiet czctl.service 2>/dev/null && was_active=1
+
+    enable_czctl_links
+    systemctl daemon-reload 2>/dev/null || true
+    stop_applaunch_processes
+    ensure_return_card
+
+    # Fast path when APPLaunch was opened on-demand as a foreground child of czctl
+    if (( was_active )); then
         wake_lcd_backlight
         echo "Returned foreground LCD control to: czctl"
         return 0
     fi
 
-    # 1. Persist czctl boot symlinks FIRST so power loss never leaves both UIs disabled
-    enable_czctl_links
-    systemctl daemon-reload
-
-    # 2. Disable & stop APPLaunch + boot splash so /dev/fb_lcd and SPI0 DRM are free
     systemctl stop fb_load.service 2>/dev/null || true
-    disable_applaunch_links
-    user_systemctl daemon-reload 2>/dev/null || true
-    user_systemctl stop APPLaunch.service 2>/dev/null || true
-    pkill -f '^/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch' 2>/dev/null || true
-
-    # 3. Start czctl and verify it acquires the panel
     systemctl reset-failed czctl.service 2>/dev/null || true
     systemctl start czctl.service
     wake_lcd_backlight
-    echo "Primary LCD UI set to: czctl (Kali Cyberdeck Shell; Web KVM: $(web_kvm_summary))"
+    echo "Active LCD UI: czctl (Kali Cyberdeck Shell; Web KVM: $(web_kvm_summary))"
 }
 
-switch_to_applaunch() {
+launch_applaunch_session() {
     if [[ ! -f /usr/lib/systemd/user/APPLaunch.service || ! -x /usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch ]] || ! id kali >/dev/null 2>&1; then
         echo "ERROR: M5 APPLaunch is not installed; keeping czctl.service active" >&2
         exit 1
     fi
 
-    # 1. Ensure kali user manager + boot linger are active before touching czctl
     ensure_kali_user_manager
+    ensure_return_card
 
-    # 2. Persist APPLaunch boot symlink FIRST so at least one UI is always enabled on disk
-    enable_applaunch_links
+    # Keep czctl.service enabled as the boot UI (APPLaunch is strictly on-demand!)
+    enable_czctl_links
+    disable_applaunch_links
+    systemctl daemon-reload
     user_systemctl daemon-reload 2>/dev/null || true
 
-    # 3. Disable & stop czctl + boot splash to release SPI0 DRM master
     systemctl stop fb_load.service 2>/dev/null || true
-    disable_czctl_links
-    systemctl daemon-reload
     systemctl stop czctl.service 2>/dev/null || true
 
-    # 4. Start APPLaunch and verify it stays up; auto-rollback to czctl on failure
     wake_lcd_backlight
     user_systemctl reset-failed APPLaunch.service 2>/dev/null || true
-    if ! user_systemctl restart APPLaunch.service 2>/dev/null; then
-        user_systemctl start APPLaunch.service 2>/dev/null || true
-    fi
+    user_systemctl restart APPLaunch.service 2>/dev/null || user_systemctl start APPLaunch.service 2>/dev/null || true
 
     local ok=0 i
     for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
@@ -227,19 +227,15 @@ switch_to_applaunch() {
     done
 
     if (( ! ok )); then
-        echo "ERROR: APPLaunch.service failed to start; rolling back to czctl.service" >&2
-        user_systemctl stop APPLaunch.service 2>/dev/null || true
-        disable_applaunch_links
-        user_systemctl daemon-reload 2>/dev/null || true
-        enable_czctl_links
-        systemctl daemon-reload
+        echo "ERROR: APPLaunch session failed to start; restoring czctl.service" >&2
+        stop_applaunch_processes
         systemctl reset-failed czctl.service 2>/dev/null || true
         systemctl start czctl.service
         wake_lcd_backlight
         exit 1
     fi
 
-    echo "Primary LCD UI set to: M5 APPLaunch"
+    echo "Started temporary M5 APPLaunch session (select 'Kali Cyberdeck' or run 'sudo cz-ui-mode czctl' to return; next boot stays czctl)"
 }
 
 cmd="${1:-status}"
@@ -252,33 +248,35 @@ case "$cmd" in
     applaunch)
         require_root "$@"
         detach_from_ui_cgroup "$@"
-        switch_to_applaunch
+        launch_applaunch_session
+        ;;
+    sanitize)
+        require_root "$@"
+        sanitize_applaunch_service
         ;;
     ensure)
         require_root "$@"
-        if czctl_is_enabled; then
-            if ! systemctl is-active --quiet czctl.service 2>/dev/null; then
-                systemctl start czctl.service 2>/dev/null || true
-            fi
-            exit 0
+        sanitize_applaunch_service
+        if ! czctl_is_enabled; then
+            enable_czctl_links
+            systemctl daemon-reload 2>/dev/null || true
         fi
-        if applaunch_is_enabled && [[ -x /usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch ]] && id kali >/dev/null 2>&1; then
-            ensure_kali_user_manager
-            if ! user_systemctl is-active --quiet APPLaunch.service 2>/dev/null; then
-                user_systemctl start APPLaunch.service 2>/dev/null || true
-            fi
-            exit 0
+        if ! systemctl is-active --quiet czctl.service 2>/dev/null; then
+            systemctl stop fb_load.service 2>/dev/null || true
+            systemctl reset-failed czctl.service 2>/dev/null || true
+            systemctl start czctl.service 2>/dev/null || true
         fi
-        echo "cz-ui-mode ensure: neither czctl nor APPLaunch enabled; restoring czctl.service" >&2
-        switch_to_czctl
         ;;
     status)
         echo "czctl.service     : $(systemctl is-active czctl.service 2>/dev/null || true) ($(systemctl is-enabled czctl.service 2>/dev/null || true))"
         if id kali >/dev/null 2>&1; then
             app_st="$(user_systemctl is-active APPLaunch.service 2>/dev/null || true)"
-            app_en="disabled"
+            if [[ "${app_st:-inactive}" != "active" ]] && pgrep -f '^/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch' >/dev/null 2>&1; then
+                app_st="on-demand (foreground)"
+            fi
+            app_en="on-demand"
             applaunch_is_enabled && app_en="enabled"
-            echo "APPLaunch.service : ${app_st:-inactive} (${app_en})"
+            echo "M5 APPLaunch      : ${app_st:-inactive} (${app_en})"
         fi
         echo "LCD DRM node      : $(ls -l /dev/dri/cardputer-zero-internal 2>/dev/null || echo missing)"
         echo "LCD fbdev node    : $(ls -l /dev/fb_lcd 2>/dev/null || echo missing)"
@@ -290,7 +288,7 @@ case "$cmd" in
         echo "Web KVM (:8899)   : $(web_kvm_summary)"
         ;;
     *)
-        echo "Usage: $0 {czctl|flipctl|applaunch|ensure|status}" >&2
+        echo "Usage: $0 {czctl|flipctl|applaunch|sanitize|ensure|status}" >&2
         exit 1
         ;;
 esac

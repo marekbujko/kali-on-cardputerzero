@@ -7,7 +7,8 @@
 #      `Disk Benchmark`, `BT/USB HID Pad`, `System Monitor`), and `cz-term` (`cz-flipper-term`)
 #   2. 12 Wayland `.fap.sh` bundles, `:8899` Web KVM assets, `.duck` & `.ir` payloads, `umtprd.conf`
 #   3. Native `320x170` C framebuffer utilities (`cz-wifiscan`, `cz-sysmon`, `cz-term80`,
-#      `cz-lanscan`, `cz-pktsniff`, `cz-usbgadget`, `libcz_fb_lcd.so`), splash & `APPLaunch` patches
+#      `cz-lanscan`, `cz-pktsniff`, `cz-usbgadget`, `libcz_fb_lcd.so`), Kali boot splash,
+#      and stock on-demand M5 `APPLaunch` (`0.6.111+` + `Kali Cyberdeck` return card)
 #   4. Composite USB-C OTG Arsenal (`cz-usb-gadget`, `cz-flipper-gadget`, `cz-badusb`) & `cz-ui-mode`
 #   5. IMX219 camera `/opt/rpi-libcamera` `0.7.2` SONAME alignment & `/usr/bin/camera_app` fix
 #
@@ -60,12 +61,17 @@ if [[ "$need_build" -eq 1 ]]; then
     PREBUILT_SHELL_DIR="$PREBUILT_DIR" "$REPO_ROOT/scripts/build-cz-shell.sh"
 fi
 
-# Ensure SHA256-verified M5 CameraApp 1.0.4+ & full transitive RPi libcamera runtime debs are cached locally
+# Ensure SHA256-verified M5 CameraApp 1.0.4+, APPLaunch 0.6.111+, & RPi libcamera runtime debs are cached locally
 python3 "$REPO_ROOT/scripts/resolve-upstream.py" resolve-camera \
+    --lock-file "$REPO_ROOT/upstream.lock.json" \
+    --cache-dir "$REPO_ROOT/cache"
+python3 "$REPO_ROOT/scripts/resolve-upstream.py" resolve-launcher \
     --lock-file "$REPO_ROOT/upstream.lock.json" \
     --cache-dir "$REPO_ROOT/cache"
 CAMERA_APP_DEB="$(ls "$REPO_ROOT/cache/apps/active/"*[Cc]amera*_arm64.deb "$REPO_ROOT/cache/apps/locked/"*[Cc]amera*_arm64.deb 2>/dev/null | head -n1)"
 [[ -n "$CAMERA_APP_DEB" && -f "$CAMERA_APP_DEB" ]] || { echo "ERROR: Camera app .deb missing in cache/apps" >&2; exit 1; }
+APPLAUNCH_DEB="$(ls "$REPO_ROOT/cache/apps/active/applaunch_"*_arm64.deb "$REPO_ROOT/cache/apps/locked/applaunch_"*_arm64.deb 2>/dev/null | head -n1)"
+[[ -n "$APPLAUNCH_DEB" && -f "$APPLAUNCH_DEB" ]] || { echo "ERROR: APPLaunch .deb missing in cache/apps" >&2; exit 1; }
 
 TMP_BUNDLE="$(mktemp -d)"
 trap 'rm -rf "$TMP_BUNDLE"' EXIT
@@ -149,6 +155,7 @@ cp -a "$REPO_ROOT/overlays/btrfs-tools/apt/80-flipper-apt-backup" "$TMP_BUNDLE/e
 mkdir -p "$TMP_BUNDLE/camera-debs/runtime"
 cp -a "$CAM_CACHE_DIR/"*.deb "$TMP_BUNDLE/camera-debs/runtime/"
 cp -a "$CAMERA_APP_DEB" "$TMP_BUNDLE/camera-debs/camera-app.deb"
+cp -a "$APPLAUNCH_DEB" "$TMP_BUNDLE/camera-debs/applaunch.deb"
 
 SHIM_UNPACK="$TMP_BUNDLE/cam-rt-probe"
 mkdir -p "$SHIM_UNPACK"
@@ -200,27 +207,31 @@ set -euo pipefail
 rm -rf /tmp/cz-live-sync
 cd /var/tmp/cz-live-sync
 
-# 1. Remove excluded default demo packages if present & divert ZClaw / APPLaunch
+# 1. Remove excluded standalone demo packages & undo legacy APPLaunch/ZClaw/splash diversions
 dpkg --purge m5cardputerzero-music m5cardputerzero-piano m5cardputerzero-keyboard-guide 2>/dev/null || true
 rm -f /usr/share/APPLaunch/applications/{music,piano,keyboard-guide}.desktop
 
 mkdir -p /usr/lib/cz-kali /usr/local/bin /usr/local/sbin
-for zf in /usr/share/APPLaunch/applications/zclaw.desktop \
-          /usr/share/APPLaunch/bin/ZClaw \
-          /usr/share/APPLaunch/preinstalled-desktop-apps.tsv; do
-    base="\$(basename "\$zf")"
-    if ! dpkg-divert --list "\$zf" | grep -q "\$zf"; then
-        dpkg-divert --local --rename --divert "/usr/lib/cz-kali/\${base}.disabled" --add "\$zf" || true
+need_applaunch_reinstall=0
+for leg_pair in \
+    "/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch:/usr/lib/cz-kali/M5CardputerZero-APPLaunch.m5" \
+    "/usr/share/APPLaunch/applications/zclaw.desktop:/usr/lib/cz-kali/zclaw.desktop.disabled" \
+    "/usr/share/APPLaunch/bin/ZClaw:/usr/lib/cz-kali/ZClaw.disabled" \
+    "/usr/share/APPLaunch/preinstalled-desktop-apps.tsv:/usr/lib/cz-kali/preinstalled-desktop-apps.tsv.disabled" \
+    "/usr/share/APPLaunch/share/images/logo_lcd.png:/usr/lib/cz-kali/logo_lcd.png.m5" \
+    "/usr/share/APPLaunch/share/images/lockscreen.png:/usr/lib/cz-kali/lockscreen.png.m5"; do
+    orig_p="\${leg_pair%%:*}"
+    div_p="\${leg_pair##*:}"
+    if dpkg-divert --list "\$orig_p" 2>/dev/null | grep -q "\$orig_p"; then
+        rm -f "\$orig_p"
+        dpkg-divert --local --rename --remove "\$orig_p" || true
+        need_applaunch_reinstall=1
+    elif [[ -f "\$div_p" ]]; then
+        cp -a "\$div_p" "\$orig_p" || true
+        rm -f "\$div_p"
+        need_applaunch_reinstall=1
     fi
 done
-rm -f /usr/share/APPLaunch/applications/zclaw.desktop /usr/share/APPLaunch/bin/ZClaw
-
-if [[ -e /usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch ]] && ! dpkg-divert --list /usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch | grep -q M5CardputerZero-APPLaunch; then
-    dpkg-divert --local --rename \
-        --divert /usr/lib/cz-kali/M5CardputerZero-APPLaunch.m5 \
-        --add /usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch
-    install -m 755 /usr/lib/cz-kali/M5CardputerZero-APPLaunch.m5 /usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch
-fi
 
 # 2. Optionally install missing runtime packages via APT if reachable
 if [[ "$SKIP_APT" -eq 0 ]]; then
@@ -388,7 +399,22 @@ kali ALL=(ALL) NOPASSWD:ALL
 EOF
 chmod 440 /etc/sudoers.d/kali-nopasswd
 
+# Upgrade / restore stock M5 APPLaunch (0.6.111+) if needed, keeping it strictly on-demand
+if [[ -f camera-debs/applaunch.deb ]]; then
+    want_lver="\$(dpkg-deb -f camera-debs/applaunch.deb Version 2>/dev/null || true)"
+    cur_lver="\$(dpkg-query -W -f='\${Version}' applaunch 2>/dev/null || true)"
+    if (( need_applaunch_reinstall )) || [[ -z "\$cur_lver" || "\$cur_lver" != "\$want_lver" ]] || [[ ! -f /usr/share/APPLaunch/applications/zclaw.desktop ]]; then
+        echo "[*] Installing stock M5 APPLaunch (\${want_lver}) ..."
+        DEBIAN_FRONTEND=noninteractive dpkg -i --force-overwrite camera-debs/applaunch.deb >/dev/null || \
+            DEBIAN_FRONTEND=noninteractive apt-get install -f -y --no-install-recommends >/dev/null || true
+    fi
+    systemctl disable cardputer-adb-hotplug.service adbd.service 2>/dev/null || true
+    rm -f /etc/systemd/system/multi-user.target.wants/cardputer-adb-hotplug.service \
+          /etc/systemd/system/multi-user.target.wants/adbd.service
+fi
+
 if [[ -d /usr/share/APPLaunch ]]; then
+    /usr/local/bin/cz-ui-mode sanitize 2>/dev/null || true
     python3 configure-kali-launcher.py /
     id kali >/dev/null 2>&1 && chown -R kali:kali /home/kali/.config
     install -d /etc/systemd/user /etc/systemd/user/APPLaunch.service.d
@@ -404,18 +430,9 @@ ExecStartPre=-/usr/bin/xdg-user-dirs-update
 ExecStartPre=/bin/sh -c "for i in 1 2 3 4 5 6 7 8 9 10; do [ -e /dev/input/by-path/platform-3f804000.i2c-event ] && [ -e /dev/fb_lcd ] && exit 0; sleep 1; done; exit 0"
 ExecStartPost=-/usr/bin/sudo -n /usr/bin/systemctl --no-block stop fb_load.service
 EOF
-    for img in /usr/share/APPLaunch/share/images/logo_lcd.png \
-               /usr/share/APPLaunch/share/images/lockscreen.png; do
-        base="\$(basename "\$img")"
-        if [[ -e "\$img" ]] && ! dpkg-divert --list "\$img" | grep -q "\$img"; then
-            dpkg-divert --local --rename --divert "/usr/lib/cz-kali/\${base}.m5" --add "\$img"
-        fi
-    done
     python3 gen-kali-splash.py \
         --emblem /usr/share/icons/desktop-base/256x256/emblems/emblem-kali.png \
-        --bmp /boot/firmware/splash.bmp \
-        --logo-png /usr/share/APPLaunch/share/images/logo_lcd.png \
-        --lock-png /usr/share/APPLaunch/share/images/lockscreen.png
+        --bmp /boot/firmware/splash.bmp
 fi
 
 # 7. Install isolated /opt/rpi-libcamera 0.8 runtime, cz-rpi-libcamera shim, CameraApp 1.0.4+ & wrapper
