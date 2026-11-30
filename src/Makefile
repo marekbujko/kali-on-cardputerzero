@@ -15,11 +15,7 @@ LIBDIR  ?= /usr/lib/cz-kali
 
 APPS := \
 	cz-sysmon \
-	cz-term80 \
-	cz-wifiscan \
-	cz-lanscan \
-	cz-pktsniff \
-	cz-usbgadget
+	cz-term80
 
 TERM_APP := cz-term
 SHIM := libcz_fb_lcd.so
@@ -52,7 +48,7 @@ check: apps
 		CZ_DUMP_PPM="$$tmp" "./$$app"; \
 		test "$$(wc -c < "$$tmp")" -eq 163215; \
 	done; \
-	echo "[OK] All 6 320x170 apps rendered valid PPM frames (plus $(TERM_APP) compiled)"
+	echo "[OK] All 320x170 apps rendered valid PPM frames (plus $(TERM_APP) compiled)"
 
 install: install-shim install-apps
 
