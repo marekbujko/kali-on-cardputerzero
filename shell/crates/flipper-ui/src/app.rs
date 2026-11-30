@@ -295,6 +295,89 @@ pub fn launcher_for<'a>(
         .ok_or_else(|| format!("needs the {} runtime, which is not installed", entry.runtime))
 }
 
+pub fn has_flipper_rgb_leds() -> bool {
+    Path::new("/sys/class/leds/flipper-one:rgb:eth0").exists()
+}
+
+pub fn has_rk3576_board() -> bool {
+    Path::new("/sys/bus/i2c/drivers/nau8822").exists()
+        || std::fs::read_to_string("/proc/device-tree/compatible")
+            .is_ok_and(|c| c.contains("rk3576") || c.contains("rockchip"))
+}
+
+pub fn has_mt7921_usb() -> bool {
+    let Ok(entries) = std::fs::read_dir("/sys/bus/usb/devices") else { return false };
+    for e in entries.flatten() {
+        let p = e.path();
+        let vid = std::fs::read_to_string(p.join("idVendor")).unwrap_or_default();
+        let pid = std::fs::read_to_string(p.join("idProduct")).unwrap_or_default();
+        if vid.trim().eq_ignore_ascii_case("0e8d") && pid.trim().eq_ignore_ascii_case("7961") {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn has_raw_gadget() -> bool {
+    if Path::new("/dev/raw-gadget").exists() {
+        return true;
+    }
+    let Ok(uts) = std::fs::read_to_string("/proc/sys/kernel/osrelease") else { return false };
+    let mod_dir = Path::new("/lib/modules").join(uts.trim()).join("kernel/drivers/usb/gadget");
+    ["raw_gadget.ko", "raw_gadget.ko.xz", "raw_gadget.ko.zst", "legacy/raw_gadget.ko", "legacy/raw_gadget.ko.xz"]
+        .iter()
+        .any(|rel| mod_dir.join(rel).exists())
+}
+
+/// Inspect an installed script or bundle before launch to detect Flipper One / RK3576
+/// hardware dependencies that do not exist on this board (even for future Store apps or
+/// manually copied scripts). Bypassed when `FLIPCTL_ALLOW_UNSUPPORTED=1` is set.
+pub fn unsupported_hardware(entry: &AppEntry) -> Option<String> {
+    if std::env::var("FLIPCTL_ALLOW_UNSUPPORTED").as_deref() == Ok("1") {
+        return None;
+    }
+    let file = entry
+        .bundle
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+
+    if (file.starts_with("fpv-") || file.contains("mt7921")) && !has_mt7921_usb() {
+        return Some("Needs MT7921U USB Wi-Fi adapter".into());
+    }
+    if file.starts_with("usb-device-bridge") && !has_raw_gadget() {
+        return Some("Requires kernel USB raw-gadget".into());
+    }
+
+    if !crate::bundle::is_bundle(&entry.bundle) && !entry.shipped() {
+        if let Ok(mut f) = std::fs::File::open(&entry.bundle) {
+            use std::io::Read;
+            let mut buf = vec![0u8; 65_536];
+            if let Ok(n) = f.read(&mut buf) {
+                let src = String::from_utf8_lossy(&buf[..n]);
+                if src.contains("/sys/class/leds/flipper-one:") && !has_flipper_rgb_leds() {
+                    return Some("Requires Flipper One RGB LEDs".into());
+                }
+                if (src.contains("/sys/bus/i2c/drivers/nau8822")
+                    || src.contains("i2ctransfer -y 6"))
+                    && !has_rk3576_board()
+                {
+                    return Some("Requires Flipper One RK3576 hardware".into());
+                }
+                if (src.contains("/dev/raw-gadget") || src.contains("/claim/udc"))
+                    && !has_raw_gadget()
+                {
+                    return Some("Requires kernel USB raw-gadget".into());
+                }
+                if src.contains("/claim/mt7921") && !has_mt7921_usb() {
+                    return Some("Needs MT7921U USB Wi-Fi adapter".into());
+                }
+            }
+        }
+    }
+    None
+}
+
 /// A module-level string assignment, e.g. `name = "Ping"`.
 ///
 /// Only column zero counts, so an assignment inside a table is not mistaken for the
@@ -543,7 +626,13 @@ pub fn ancestors(pid: u32) -> Vec<u32> {
 /// Blocking: it runs dpkg-query, so callers put it on a thread rather than in a
 /// render loop.
 pub fn missing(entry: &AppEntry) -> Missing {
-    Missing { apt: missing_apt(&entry.apt) }
+    let mut pkgs = entry.apt.clone();
+    if pkgs.iter().any(|p| p == "chromium")
+        && !pkgs.iter().any(|p| p == "chromium-headless-shell")
+    {
+        pkgs.push("chromium-headless-shell".into());
+    }
+    Missing { apt: missing_apt(&pkgs) }
 }
 
 /// Install what an app needs, reporting progress as lines.

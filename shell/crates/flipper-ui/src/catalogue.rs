@@ -99,6 +99,47 @@ impl Listing {
         })
     }
 
+    /// Hardware mismatch reason when this catalogue entry requires Flipper One / RK3576
+    /// hardware or kernel drivers that are not present on the running machine.
+    pub fn unsupported_reason(&self) -> Option<&'static str> {
+        let lower_path = self.path.to_ascii_lowercase();
+        let lower_name = self.name.to_ascii_lowercase();
+        let file = self.file_name().to_ascii_lowercase();
+
+        let wants_rgb_leds = matches!(
+            file.as_str(),
+            "breathing-led.fap.py" | "eth-led.fap.py" | "network-leds.fap.py"
+        ) || lower_path.contains("flipper-one-led")
+            || lower_name.contains("network leds")
+            || lower_name.contains("eth led");
+        if wants_rgb_leds && !crate::app::has_flipper_rgb_leds() {
+            return Some("Requires Flipper One RGB LEDs");
+        }
+
+        let wants_rk3576 = lower_path.contains("nau8822")
+            || lower_path.contains("rk3576")
+            || lower_path.contains("rockchip")
+            || lower_path.contains("fusb302")
+            || lower_path.contains("bq2579")
+            || lower_name.contains("nau8822")
+            || lower_name.contains("rk3576");
+        if wants_rk3576 && !crate::app::has_rk3576_board() {
+            return Some("Requires Flipper One RK3576 hardware");
+        }
+
+        let wants_mt7921 = file.starts_with("fpv-") || lower_path.contains("mt7921");
+        if wants_mt7921 && !crate::app::has_mt7921_usb() {
+            return Some("Needs MT7921U USB Wi-Fi adapter");
+        }
+
+        let wants_raw_gadget = file.starts_with("usb-device-bridge");
+        if wants_raw_gadget && !crate::app::has_raw_gadget() {
+            return Some("Requires kernel USB raw-gadget");
+        }
+
+        None
+    }
+
     /// Whether it is a bundle rather than a script, which decides whether the file
     /// has to come out executable.
     fn is_bundle(&self) -> bool {
@@ -129,12 +170,16 @@ fn safe(path: &str) -> bool {
     p.components().all(|c| matches!(c, std::path::Component::Normal(_)))
 }
 
-/// The catalogue, as the server has it.
+/// The catalogue, filtered to apps compatible with the running hardware unless
+/// `FLIPCTL_SHOW_ALL_APPS=1` is set.
 pub fn fetch_index() -> Result<Vec<Listing>, String> {
     let url = std::env::var("FLIPCTL_APPS_URL").unwrap_or_else(|_| INDEX.to_string());
     let src =
         crate::fetch::get(&url).map_err(|_| "the app catalogue did not answer".to_string())?;
-    let apps = parse(&src);
+    let mut apps = parse(&src);
+    if std::env::var("FLIPCTL_SHOW_ALL_APPS").as_deref() != Ok("1") {
+        apps.retain(|a| a.unsupported_reason().is_none());
+    }
     if apps.is_empty() {
         return Err("the app catalogue is empty".into());
     }
@@ -517,5 +562,33 @@ sha256 = "cccc"
         let apps = parse(INDEX);
         let orphan = Listing { runtime: "lua".into(), ..apps[1].clone() };
         assert_eq!(needs(&orphan, &[], &apps), Needs::Unavailable("lua".into()));
+    }
+
+    #[test]
+    fn rk3576_factory_scripts_report_unsupported_when_hardware_is_absent() {
+        if crate::app::has_rk3576_board() || crate::app::has_flipper_rgb_leds() {
+            return;
+        }
+        let codec = Listing {
+            name: "NAU8822 Bring-up".into(),
+            path: "Test Tools/nau8822-bringup.fap.py".into(),
+            url: "https://example/nau8822.py".into(),
+            ..Default::default()
+        };
+        assert_eq!(codec.unsupported_reason(), Some("Requires Flipper One RK3576 hardware"));
+        let led = Listing {
+            name: "ETH LED".into(),
+            path: "Test Tools/eth-led.fap.py".into(),
+            url: "https://example/eth-led.py".into(),
+            ..Default::default()
+        };
+        assert_eq!(led.unsupported_reason(), Some("Requires Flipper One RGB LEDs"));
+        let radio = Listing {
+            name: "Internet radio".into(),
+            path: "Media/radio-aarch64.fap.AppImage".into(),
+            url: "https://example/radio.AppImage".into(),
+            ..Default::default()
+        };
+        assert_eq!(radio.unsupported_reason(), None);
     }
 }

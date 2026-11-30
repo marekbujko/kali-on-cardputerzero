@@ -60,6 +60,8 @@ pub enum Request {
     /// Type some text for the app `pid` belongs to. HTTP only, so answered with
     /// [`Pending::typed`] and [`Pending::refused`].
     Keyboard { title: String, text: String, pid: u32 },
+    /// Background the app `pid` belongs to (`POST /leave` from upstream `flipctl_app`).
+    Leave { pid: u32 },
 }
 
 /// One line into a request: `ping`, or `open` and an absolute path.
@@ -109,6 +111,11 @@ impl Pending {
     /// The keyboard cannot be put up for this request.
     pub fn refused(mut self, why: &str) {
         let _ = crate::claim::reply(&mut self.stream, 409, "Conflict", &crate::claim::error(why));
+    }
+
+    /// Acknowledge `POST /leave`.
+    pub fn left(mut self) {
+        let _ = crate::claim::reply(&mut self.stream, 200, "OK", "{\"ok\":true}");
     }
 }
 
@@ -181,6 +188,24 @@ fn accept_loop(listener: UnixListener, tx: Sender<Pending>) {
                 }
                 continue;
             }
+            if path == "/leave" || path.starts_with("/leave?") {
+                match leave_req(&line, &rest, &stream) {
+                    Ok(request) => {
+                        if tx.send(Pending { request, stream }).is_err() {
+                            return;
+                        }
+                    }
+                    Err((code, reason, why)) => {
+                        let _ = crate::claim::reply(
+                            &mut stream,
+                            code,
+                            reason,
+                            &crate::claim::error(why),
+                        );
+                    }
+                }
+                continue;
+            }
             crate::claim::serve(line, rest, stream);
             continue;
         }
@@ -228,6 +253,25 @@ fn keyboard(
     }
     let pid = peer_pid(stream).ok_or((500, "Internal Server Error", "who is asking"))?;
     Ok(Request::Keyboard { title, text, pid })
+}
+
+fn leave_req(
+    first: &str,
+    rest: &[u8],
+    stream: &UnixStream,
+) -> Result<Request, (u16, &'static str, &'static str)> {
+    let bad = (400, "Bad Request", "bad request");
+    let mut reader =
+        BufReader::new(rest.chain(stream.try_clone().map_err(|_| bad)?)).take(MAX_LINE as u64 * 2);
+    let mut header = String::new();
+    while reader.read_line(&mut header).map_err(|_| bad)? > 0 && header.trim_end() != "" {
+        header.clear();
+    }
+    if first.split(' ').next() != Some("POST") {
+        return Err((405, "Method Not Allowed", "leave is a POST"));
+    }
+    let pid = peer_pid(stream).ok_or((500, "Internal Server Error", "who is asking"))?;
+    Ok(Request::Leave { pid })
 }
 
 /// `%XX` and `+` back into what they stand for.
@@ -290,7 +334,9 @@ pub fn send_to(path: &Path, request: &Request) -> Reply {
     let line = match request {
         Request::Ping => "ping".to_string(),
         Request::Open(path) => format!("open {}", path.display()),
-        Request::Keyboard { .. } => return Reply::Refused("not a line request".into()),
+        Request::Keyboard { .. } | Request::Leave { .. } => {
+            return Reply::Refused("not a line request".into());
+        }
     };
     if writeln!(stream, "{line}").and_then(|()| stream.flush()).is_err() {
         return Reply::NotRunning;

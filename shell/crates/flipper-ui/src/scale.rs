@@ -282,6 +282,94 @@ pub fn fit_from_xrgb(
     scale_from_xrgb(src, stride, bgr, sw, sh, dst, dw, dh, current_mode());
 }
 
+/// Detect whether a `256x144` XRGB/XBGR Wayland frame is currently displaying
+/// upstream Flipper One's `TextInputBody` on-screen virtual keyboard (`StatusBar` +
+/// centred field + 3-sided container border + 3 stacked rows of 11–13 `KeyCap` cells).
+pub fn detect_upstream_vkb_xrgb(
+    src: &[u8],
+    stride: u32,
+    bgr: bool,
+    sw: u32,
+    sh: u32,
+) -> bool {
+    if sw as usize != SRC_W
+        || sh as usize != SRC_H
+        || src.len() < (stride * sh) as usize
+    {
+        return false;
+    }
+    let px_g = |x: usize, y: usize| -> Option<u8> {
+        let p = y * stride as usize + x * 4;
+        let (r, g, b) = if bgr {
+            (src[p + 2], src[p + 1], src[p])
+        } else {
+            (src[p], src[p + 1], src[p + 2])
+        };
+        if r.max(g).max(b) - r.min(g).min(b) > 8 {
+            None
+        } else {
+            Some(g)
+        }
+    };
+
+    // 1. Top 13px inverted StatusBar.
+    for y in 0..BAR_H {
+        if px_g(128, y).is_none_or(|g| g >= 80) {
+            return false;
+        }
+    }
+
+    // 2. Upper title + field band (`y = 16..68`) is predominantly light/tinted ground (`>= 75%`
+    //    with `g >= 175`, allowing both `255` white canvas and wide `~196` grey input pills).
+    let mut light_top = 0usize;
+    let mut total_top = 0usize;
+    for y in (16..68).step_by(2) {
+        for x in (8..SRC_W - 8).step_by(4) {
+            let Some(g) = px_g(x, y) else { return false };
+            total_top += 1;
+            if g >= 175 {
+                light_top += 1;
+            }
+        }
+    }
+    if light_top * 4 < total_top * 3 {
+        return false;
+    }
+
+    // 3. 3-sided black `kb_container` horizontal top edge at some `cy in 52..86`.
+    let container_cy = (52..86usize).find(|&y| {
+        (8..SRC_W - 8)
+            .filter(|&x| px_g(x, y).is_some_and(|g| g < 60))
+            .count()
+            >= 175
+    });
+    let Some(cy) = container_cy else {
+        return false;
+    };
+
+    // 4. Keycap grid below `cy`: >= 24 scanlines each crossing >= 18 horizontal cell edges
+    //    (unselected upstream `KeyCap` borders use subtle `divider` grey, ~18-28 luma delta).
+    let mut keycap_scanlines = 0usize;
+    for y in (cy + 3)..128 {
+        let mut edges = 0usize;
+        let mut prev = match px_g(6, y) {
+            Some(g) => g,
+            None => return false,
+        };
+        for x in 7..SRC_W - 6 {
+            let Some(g) = px_g(x, y) else { return false };
+            if g.abs_diff(prev) >= 14 {
+                edges += 1;
+            }
+            prev = g;
+        }
+        if edges >= 18 {
+            keycap_scanlines += 1;
+        }
+    }
+    keycap_scanlines >= 24
+}
+
 /// Scale a 32-bit capture straight into RGB565 according to `mode`.
 #[allow(clippy::too_many_arguments)]
 pub fn scale_from_xrgb(
@@ -513,51 +601,91 @@ fn reflow_monochrome_ui(
     dh: usize,
     pal: &Palette,
 ) -> bool {
-    // Verify Flipper UI chrome signature: the four 4px gaps between the five `48x14`
-    // softkey slots (`48..52`, `100..104`, `152..156`, `204..208`) sit on uniform light
-    // canvas ground (`>= 180`, covering both normal `#ffffff` and `Modal`'s 75% overlay).
-    for gap_x in [48usize, 100, 152, 204] {
-        for sy in SRC_BODY_Y1..SRC_H {
-            for sx in gap_x..gap_x + 4 {
-                if luma[sy * SRC_W + sx] < 180 {
-                    return false;
-                }
-            }
-        }
+    // Reject unrendered all-dark startup buffers (`luma < 32` everywhere) so an empty
+    // `#000000` compositor output is never inverted into a bright white `256x131` splash box!
+    if luma.iter().all(|&g| g < 32) {
+        return false;
     }
 
     let extra_w = dw - SRC_W; // +64 px
+    let canvas = Gray8::from_rgb(pal.white.0, pal.white.1, pal.white.2);
+    dst[..dw * dh].fill(canvas);
+
+    let inverted_bar = (0..BAR_H).all(|y| luma[y * SRC_W + 128] < 80);
+
+    // Check for standard 5-slot Flipper `SoftBar` chrome:
+    // 1. Four 4px light-canvas gaps (`48..52`, `100..104`, `152..156`, `204..208`) at `y = 130..144`.
+    // 2. Every slot (`0..5`) that carries dark ink (`luma < 140`) must have a genuine `48x14`
+    //    `SoftButton` top border across `sx0 + 4..sx0 + 44` at `sy = 130` with light canvas
+    //    immediately above it at `sy = 129` (so narrow virtual-keyboard corner tabs like
+    //    `Browser`'s `[123]`/`[Bksp]` are never mistaken for 5-slot softkeys).
+    let gaps_clear = [48usize, 100, 152, 204].into_iter().all(|gap_x| {
+        (SRC_BODY_Y1..SRC_H)
+            .all(|sy| (gap_x..gap_x + 4).all(|sx| luma[sy * SRC_W + sx] >= 180))
+    });
+    let slots_valid = (0..5usize).all(|slot| {
+        let sx0 = slot * 52;
+        let has_ink = (SRC_BODY_Y1..SRC_H)
+            .any(|sy| (sx0..sx0 + 48).any(|sx| luma[sy * SRC_W + sx] < 140));
+        if !has_ink {
+            return true;
+        }
+        let top_ok = (sx0 + 4..sx0 + 44).all(|sx| luma[SRC_BODY_Y1 * SRC_W + sx] < 210);
+        let above_ok = (sx0 + 4..sx0 + 44).all(|sx| luma[(SRC_BODY_Y1 - 1) * SRC_W + sx] >= 180);
+        top_ok && above_ok
+    });
+    let has_softbar = gaps_clear && slots_valid;
+
+    // Continuous-tone greyscale scenes/photographs (such as `Tone Lab`'s Doom frame,
+    // where >10% of pixels sit in mid-tone shades `64..=180`) preserve true greyscale
+    // polarity `(g, g, g)` instead of turning into a photo-negative under dark themes.
+    let mid_tones = luma.iter().filter(|&&g| (64..=180).contains(&g)).count();
+    let continuous_tone = mid_tones > (SRC_W * SRC_H) / 10;
+
+    // Monochrome screens without standard 5-slot softkeys (such as custom keyboards,
+    // full-screen views, or splash pages) render at crisp 1:1 unscaled pixel sharpness
+    // instead of falling back to blurry 1.25x Fill stretch.
+    if !has_softbar {
+        let ox = extra_w / 2;
+        let map_body_px = |g: u8| -> Gray8 {
+            if continuous_tone {
+                Gray8::from_rgb(g, g, g)
+            } else {
+                blend_rgb(pal.black, pal.white, g)
+            }
+        };
+        if inverted_bar && !continuous_tone {
+            paint_reflow_statusbar(luma, dst, dw, extra_w, true, pal);
+            let rem_src_h = SRC_H - BAR_H; // 131
+            let rem_dst_h = dh - BAR_H; // 157
+            let oy = BAR_H + (rem_dst_h - rem_src_h) / 2;
+            for ry in 0..rem_src_h {
+                let srow = (BAR_H + ry) * SRC_W;
+                let drow = (oy + ry) * dw + ox;
+                for sx in 0..SRC_W {
+                    dst[drow + sx] = map_body_px(luma[srow + sx]);
+                }
+            }
+        } else {
+            let oy = (dh - SRC_H) / 2;
+            for sy in 0..SRC_H {
+                let srow = sy * SRC_W;
+                let drow = (oy + sy) * dw + ox;
+                for sx in 0..SRC_W {
+                    dst[drow + sx] = map_body_px(luma[srow + sx]);
+                }
+            }
+        }
+        return true;
+    }
+
     let dst_body_y1 = dh - BTN_H; // 156
     let dst_body_h = dst_body_y1 - SRC_BODY_Y0; // 143
     let src_body_h = SRC_BODY_Y1 - SRC_BODY_Y0; // 117
     let extra_h = dst_body_h - src_body_h; // +26 px
 
-    let canvas = Gray8::from_rgb(pal.white.0, pal.white.1, pal.white.2);
-    dst[..dw * dh].fill(canvas);
-
     // 1. Top StatusBar (`y = 0..13` -> `dy = 0..13`, 1:1 crisp icons & battery!).
-    let inverted_bar = (0..BAR_H).all(|y| luma[y * SRC_W + 128] < 80);
-    for y in 0..BAR_H {
-        let srow = y * SRC_W;
-        let drow = y * dw;
-        let map_px = |g: u8| -> Gray8 {
-            if inverted_bar {
-                blend_rgb(pal.bar_bg, pal.bar_fg, g)
-            } else {
-                blend_rgb(pal.black, pal.white, g)
-            }
-        };
-        for x in 0..128 {
-            dst[drow + x] = map_px(luma[srow + x]);
-        }
-        let mid = map_px(luma[srow + 128]);
-        for x in 128..128 + extra_w {
-            dst[drow + x] = mid;
-        }
-        for x in 128..SRC_W {
-            dst[drow + x + extra_w] = map_px(luma[srow + x]);
-        }
-    }
+    paint_reflow_statusbar(luma, dst, dw, extra_w, inverted_bar, pal);
 
     // 2. Middle Content Body (`sy = 13..130` -> `dy = 13..156`, 1:1 glyphs & borders!).
     // First reflow every source row `sy in 13..130` horizontally from `256 -> 320`
@@ -587,19 +715,20 @@ fn reflow_monochrome_ui(
         b0 = b1;
     }
 
-    // Distribute `+26` vertical pixels ONLY into vertically-identical light rows
-    // (`row[i] == row[i + 1]` across all `320` columns and center luma >= 180), so
-    // every glyph, border, chamfer, and dotted scrollbar stays 100% 1:1 vertically!
+    // Distribute `+26` vertical pixels ONLY into pure canvas whitespace rows (`x = 6..248`
+    // all `>= 245` AND `body_rows[r] == body_rows[r + 1]` across all `320` columns), so
+    // vertical glyph stems (`"City"`, `"London"`), tinted chips (`229`), banners (`217`),
+    // chamfers, and dotted scrollbars NEVER stretch vertically!
+    let is_v_stretch_row = |r: usize| -> bool {
+        let sy = SRC_BODY_Y0 + r;
+        (6..248).all(|x| luma[sy * SRC_W + x] >= 245)
+    };
     let mut v_runs: Vec<(usize, usize)> = Vec::new(); // (row_index, run_len)
     let mut r = 0usize;
     while r + 1 < src_body_h {
-        let light = luma[(SRC_BODY_Y0 + r) * SRC_W + 128] >= 180;
-        if light && body_rows[r] == body_rows[r + 1] {
+        if is_v_stretch_row(r) && is_v_stretch_row(r + 1) && body_rows[r] == body_rows[r + 1] {
             let start = r;
-            while r + 1 < src_body_h
-                && luma[(SRC_BODY_Y0 + r) * SRC_W + 128] >= 180
-                && body_rows[r] == body_rows[r + 1]
-            {
+            while r + 1 < src_body_h && is_v_stretch_row(r + 1) && body_rows[r] == body_rows[r + 1] {
                 r += 1;
             }
             v_runs.push((start, r - start + 1));
@@ -719,9 +848,9 @@ fn reflow_monochrome_ui(
             }
         }
 
-        // Blit the original `1:1` unscaled label/icon (`rel_x = 3..45`, `rel_y = 2..13`)
-        // centred at `+2px` inside the `52x14` tab (`48 + 4 = 52`).
-        for ry in 2..BTN_H - 1 {
+        // Blit the original `1:1` unscaled label/icon (`rel_x = 3..45`, `rel_y = 2..14`)
+        // centred at `+2px` inside the `52x14` open-bottom tab (`48 + 4 = 52`).
+        for ry in 2..BTN_H {
             let srow = (SRC_BODY_Y1 + ry) * SRC_W + sx0;
             let drow = (dst_body_y1 + ry) * dw + dx0;
             for rx in 3..45usize {
@@ -737,9 +866,119 @@ fn reflow_monochrome_ui(
     true
 }
 
-/// Expand a horizontal band `[y0..y1)` of `luma` (`256` cols) into `out_rows` (`320` cols)
-/// by adding `+64` columns strictly inside column-identical runs (`col[x] == col[x+1]`),
-/// preserving 100% `1:1` bitmap glyphs, `45°` corners, vertical borders, and gauges.
+fn paint_reflow_statusbar(
+    luma: &[u8; SRC_W * SRC_H],
+    dst: &mut [Gray8],
+    dw: usize,
+    extra_w: usize,
+    inverted_bar: bool,
+    pal: &Palette,
+) {
+    for y in 0..BAR_H {
+        let srow = y * SRC_W;
+        let drow = y * dw;
+        let map_px = |g: u8| -> Gray8 {
+            if inverted_bar {
+                blend_rgb(pal.bar_bg, pal.bar_fg, g)
+            } else {
+                blend_rgb(pal.black, pal.white, g)
+            }
+        };
+        for x in 0..128 {
+            dst[drow + x] = map_px(luma[srow + x]);
+        }
+        let mid = map_px(luma[srow + 128]);
+        for x in 128..128 + extra_w {
+            dst[drow + x] = mid;
+        }
+        for x in 128..SRC_W {
+            dst[drow + x + extra_w] = map_px(luma[srow + x]);
+        }
+    }
+}
+
+/// Column statistics across `[y0..y1)`: `(dark_rows, max_consecutive_dark, mid_luma)`.
+fn col_stats(luma: &[u8; SRC_W * SRC_H], x: usize, y0: usize, y1: usize) -> (usize, usize, u8) {
+    let mut dark_rows = 0usize;
+    let mut max_consec = 0usize;
+    let mut cur = 0usize;
+    let mid_luma = luma[((y0 + y1) / 2) * SRC_W + x];
+    for y in y0..y1 {
+        if luma[y * SRC_W + x] < 180 {
+            dark_rows += 1;
+            cur += 1;
+            if cur > max_consec {
+                max_consec = cur;
+            }
+        } else {
+            cur = 0;
+        }
+    }
+    (dark_rows, max_consec, mid_luma)
+}
+
+/// True when a uniform column run `(start, len)` in `[y0..y1)` is a horizontal spacer
+/// (either pure light ground/chip fill, or a wide horizontal frame run carrying at most
+/// a 1px top border and 2px `SelectorFrame` drop-shadow bottom border — never narrow
+/// glyph strokes, icons, or vertical stems).
+fn is_stretchable_spacer_run(
+    luma: &[u8; SRC_W * SRC_H],
+    start: usize,
+    len: usize,
+    y0: usize,
+    y1: usize,
+) -> bool {
+    let band_h = y1 - y0;
+    let (dark_rows, max_consec, _) = col_stats(luma, start, y0, y1);
+    if dark_rows == 0 {
+        return true;
+    }
+    if band_h <= 2 {
+        return len >= 8;
+    }
+    len >= 12 && max_consec <= 2 && dark_rows <= 4 && dark_rows * 3 <= band_h
+}
+
+/// True when a uniform column run `(start, len)` in `[y0..y1)` is a solid dark filled
+/// slider bar or pressed row (`DropLine` / `MenuLine` level fill).
+fn is_solid_bar_run(
+    luma: &[u8; SRC_W * SRC_H],
+    start: usize,
+    len: usize,
+    y0: usize,
+    y1: usize,
+) -> bool {
+    let band_h = y1 - y0;
+    if band_h < 4 || len < 6 {
+        return false;
+    }
+    let pad = if band_h <= 6 { 1 } else { 2 };
+    (y0 + pad..y1 - pad).all(|y| luma[y * SRC_W + start] < 80)
+}
+
+#[derive(Copy, Clone)]
+struct ColRun {
+    start: usize,
+    len: usize,
+    has_ink: bool,
+    spacer: bool,
+    solid_bar: bool,
+    mid_luma: u8,
+}
+
+impl ColRun {
+    const fn mid(self) -> usize {
+        self.start + self.len / 2
+    }
+
+    const fn is_tinted_chip_spacer(self) -> bool {
+        self.spacer && self.mid_luma >= 190 && self.mid_luma <= 244
+    }
+}
+
+/// Expand a horizontal band `[y0..y1)` of `luma` (`SRC_W` cols) into `out_rows` (`320` cols)
+/// by adding `+64` columns strictly inside column-identical spacer/bar runs (`col[x] == col[x+1]`),
+/// preserving 100% `1:1` bitmap glyphs, `45°` corners, vertical borders, chip alignment, and sliders.
 fn reflow_band_horizontal(
     luma: &[u8; SRC_W * SRC_H],
     y0: usize,
@@ -748,10 +987,9 @@ fn reflow_band_horizontal(
     pal: &Palette,
 ) {
     const EXTRA: usize = 64;
+    let band_h = y1 - y0;
 
-    // Find maximal runs `(start, len)` where every column in `start..start+len` has
-    // the exact same vertical slice across `y0..y1`.
-    let mut runs: Vec<(usize, usize, bool)> = Vec::new(); // (start, len, has_ink)
+    let mut runs: Vec<ColRun> = Vec::new();
     let mut x = 0usize;
     while x < SRC_W {
         let start = x;
@@ -761,70 +999,205 @@ fn reflow_band_horizontal(
         let len = x - start + 1;
         if len >= 2 {
             let has_ink = (y0..y1).any(|y| luma[y * SRC_W + start] < 180);
-            runs.push((start, len, has_ink));
+            let spacer = is_stretchable_spacer_run(luma, start, len, y0, y1);
+            let solid_bar = is_solid_bar_run(luma, start, len, y0, y1);
+            let (_, _, mid_luma) = col_stats(luma, start, y0, y1);
+            runs.push(ColRun { start, len, has_ink, spacer, solid_bar, mid_luma });
         }
         x += 1;
     }
 
     let mut col_repeats = [1usize; SRC_W];
-
-    // Case 1: Dual-segment gauge (`[████░░░░]` — two adjacent ink-bearing runs `>= 6px`
-    // separated by `<= 2px`, total width `>= 40px`). Stretch both proportionally so
-    // fill percentage stays accurate!
     let mut applied = false;
-    for w in runs.windows(2) {
-        let (s0, l0, ink0) = w[0];
-        let (s1, l1, ink1) = w[1];
-        if ink0 && ink1 && l0 >= 6 && l1 >= 6 && l0 + l1 >= 40 && s1 <= s0 + l0 + 2 {
-            let add0 = (EXTRA * l0 + (l0 + l1) / 2) / (l0 + l1);
-            let add1 = EXTRA - add0;
-            col_repeats[s0 + l0 / 2] += add0;
-            col_repeats[s1 + l1 / 2] += add1;
-            applied = true;
-            break;
+
+    // Case 1a: Unlabelled framed progress gauge (`DetailBody` `[████░░░░]` — compact band
+    // `<= 16px` tall with two adjacent ink-bearing runs `>= 6px` separated by `<= 2px`).
+    if (3..=16).contains(&band_h) {
+        for w in runs.windows(2) {
+            let (r0, r1) = (w[0], w[1]);
+            if r0.has_ink
+                && r1.has_ink
+                && (!r0.spacer || !r1.spacer)
+                && r0.len >= 6
+                && r1.len >= 6
+                && r0.len + r1.len >= 48
+                && r1.start <= r0.start + r0.len + 2
+            {
+                let total = r0.len + r1.len;
+                let add0 = (EXTRA * r0.len + total / 2) / total;
+                col_repeats[r0.mid()] += add0;
+                col_repeats[r1.mid()] += EXTRA - add0;
+                applied = true;
+                break;
+            }
         }
     }
 
-    // Case 2: Symmetric / centred widget (`Modal`, `TextInputBody`, or centred `CanvasBody`
-    // elements inside or outside a `round_frame`).
+    // Case 1b: Labelled or unlabelled slider chip (`DropLine` / `MenuLine` level bar such as
+    // `Volume [████ 60% ░░░░]`): solid dark bar run(s) + tinted chip spacer run(s) (`190..=244`).
+    // Scales dark fill proportionally AND splits `+32 / +32` around any centred `SplitText` label!
+    if !applied && (7..=22).contains(&band_h) {
+        let chip_runs: Vec<ColRun> = runs
+            .iter()
+            .copied()
+            .filter(|r| r.start >= 36 && (r.solid_bar || (r.is_tinted_chip_spacer() && r.len >= 6)))
+            .collect();
+        let has_dark = chip_runs.iter().any(|r| r.solid_bar);
+        let has_light = chip_runs.iter().any(|r| r.is_tinted_chip_spacer());
+        if has_dark && has_light {
+            let c_x0 = chip_runs[0].start;
+            let last = chip_runs[chip_runs.len() - 1];
+            let c_x1 = last.start + last.len;
+            let c_w = c_x1 - c_x0;
+            if c_w >= 56 {
+                let last_dark = chip_runs.iter().copied().rfind(|r| r.solid_bar).unwrap();
+                let fill_w = (last_dark.start + last_dark.len) - c_x0;
+                let want_dark = (EXTRA * fill_w + c_w / 2) / c_w;
+                let want_light = EXTRA - want_dark;
+                let mid_x = (c_x0 + c_x1) / 2;
+                let left_r: Vec<ColRun> = chip_runs
+                    .iter()
+                    .copied()
+                    .filter(|r| r.start + r.len <= mid_x + 4)
+                    .collect();
+                let right_r: Vec<ColRun> = chip_runs
+                    .iter()
+                    .copied()
+                    .filter(|r| {
+                        r.start >= mid_x.saturating_sub(4) && r.start + r.len > mid_x + 4
+                    })
+                    .collect();
+
+                if !left_r.is_empty() && !right_r.is_empty() {
+                    let left_dark = left_r.iter().copied().filter(|r| r.solid_bar).max_by_key(|r| r.len);
+                    let right_dark = right_r.iter().copied().filter(|r| r.solid_bar).max_by_key(|r| r.len);
+                    let left_light = left_r.iter().copied().filter(|r| !r.solid_bar).max_by_key(|r| r.len);
+                    let right_light = right_r.iter().copied().filter(|r| !r.solid_bar).max_by_key(|r| r.len);
+
+                    let d_left = if right_dark.is_some() { want_dark.min(EXTRA / 2) } else { want_dark };
+                    let d_right = want_dark - d_left;
+                    let l_left = if left_light.is_some() {
+                        (EXTRA / 2).saturating_sub(d_left).min(want_light)
+                    } else {
+                        0
+                    };
+                    let l_right = want_light - l_left;
+
+                    if let Some(r) = left_dark {
+                        col_repeats[r.mid()] += d_left;
+                    }
+                    if d_right > 0 {
+                        if let Some(r) = right_dark.or(left_dark) {
+                            col_repeats[r.mid()] += d_right;
+                        }
+                    }
+                    if let Some(r) = left_light {
+                        col_repeats[r.mid()] += l_left;
+                    }
+                    if l_right > 0 {
+                        if let Some(r) = right_light.or(left_light) {
+                            col_repeats[r.mid()] += l_right;
+                        }
+                    }
+                } else {
+                    let rd = chip_runs.iter().copied().filter(|r| r.solid_bar).max_by_key(|r| r.len).unwrap();
+                    let rl = chip_runs.iter().copied().filter(|r| !r.solid_bar).max_by_key(|r| r.len).unwrap();
+                    col_repeats[rd.mid()] += want_dark;
+                    col_repeats[rl.mid()] += want_light;
+                }
+                applied = true;
+            }
+        }
+    }
+
+    // Case 1c: Symmetric tinted chip (`City [ London ]`, `Station [ Capital London ]`,
+    // `Audio device < Speaker >`, `DropPicker`, `PageHeader` centred status, or 100%-filled dark chip).
     if !applied {
-        let left_margin = runs.iter().copied().find(|&(s, l, _)| s <= 4 && l >= 8);
+        let tinted: Vec<ColRun> = runs
+            .iter()
+            .copied()
+            .filter(|r| r.start >= 36 && r.is_tinted_chip_spacer() && r.len >= 14)
+            .collect();
+        if tinted.len() >= 2 {
+            let (r0, r1) = (tinted[0], tinted[tinted.len() - 1]);
+            if r1.start > r0.start + r0.len {
+                col_repeats[r0.mid()] += EXTRA / 2;
+                col_repeats[r1.mid()] += EXTRA - EXTRA / 2;
+                applied = true;
+            }
+        }
+        if !applied && (7..=22).contains(&band_h) {
+            let dark_flank: Vec<ColRun> = runs
+                .iter()
+                .copied()
+                .filter(|r| r.start >= 36 && r.solid_bar && r.len >= 14)
+                .collect();
+            if dark_flank.len() >= 2 {
+                let (r0, r1) = (dark_flank[0], dark_flank[dark_flank.len() - 1]);
+                if r1.start > r0.start + r0.len {
+                    col_repeats[r0.mid()] += EXTRA / 2;
+                    col_repeats[r1.mid()] += EXTRA - EXTRA / 2;
+                    applied = true;
+                }
+            }
+        }
+    }
+
+    // Case 2: Symmetric outer margins (`Modal`, `TextInputBody`, or centred `CanvasBody` / status text).
+    if !applied {
+        let left_margin = runs.iter().copied().find(|r| r.spacer && r.start <= 8 && r.len >= 8);
         let right_margin = runs
             .iter()
             .copied()
             .rev()
-            .find(|&(s, l, _)| s + l >= SRC_W - 4 && l >= 8);
+            .find(|r| r.spacer && r.start + r.len >= SRC_W - 8 && r.len >= 8);
         let max_interior = runs
             .iter()
-            .filter(|&&(s, _, _)| s > 4 && s < SRC_W - 20)
-            .map(|&(_, l, _)| l)
+            .filter(|r| r.spacer && r.start > 8 && r.start < SRC_W - 20)
+            .map(|r| r.len)
             .max()
             .unwrap_or(0);
 
-        if let (Some((ls, ll, _)), Some((rs, rl, _))) = (left_margin, right_margin) {
-            if ls < rs && (max_interior < 24 || (ll >= 20 && rl >= 20 && ll.abs_diff(rl) <= 24)) {
-                col_repeats[ls + ll / 2] += EXTRA / 2;
-                col_repeats[rs + rl / 2] += EXTRA - EXTRA / 2;
+        if let (Some(lm), Some(rm)) = (left_margin, right_margin) {
+            if lm.start < rm.start
+                && (max_interior < 24 || (lm.len >= 16 && rm.len >= 16 && lm.len.abs_diff(rm.len) <= 28))
+            {
+                col_repeats[lm.mid()] += EXTRA / 2;
+                col_repeats[rm.mid()] += EXTRA - EXTRA / 2;
                 applied = true;
             }
         }
     }
 
     // Case 3: Standard UI row (`MenuLine`, `SelectorFrame`, `DetailRow`, `rule()` divider,
-    // or left-aligned title). Expand the widest uniform run inside `2..254`.
+    // left-aligned `PageHeader`, or momentarily-pressed inverted `MenuLine`).
     if !applied {
-        if let Some(&(s, l, _)) = runs
+        if let Some(best) = runs
             .iter()
-            .filter(|&&(s, l, _)| l >= 14 && s + l > 6 && s < SRC_W - 2)
-            .max_by_key(|&&(_, l, _)| l)
+            .copied()
+            .filter(|r| {
+                r.spacer
+                    && r.start + r.len > 6
+                    && r.start < SRC_W - 2
+                    && (r.len >= 24 || (r.start + r.len >= SRC_W - 12 && r.len >= 12))
+            })
+            .max_by_key(|r| r.len)
         {
-            let anchor = (s + l / 2).clamp(2, SRC_W - 3);
+            let anchor = best.mid().clamp(2, SRC_W - 3);
             col_repeats[anchor] += EXTRA;
+            applied = true;
+        } else if let Some(best) = runs
+            .iter()
+            .copied()
+            .filter(|r| r.solid_bar && r.len >= 64)
+            .max_by_key(|r| r.len)
+        {
+            col_repeats[best.mid()] += EXTRA;
             applied = true;
         }
     }
 
-    // Case 4: Fallback — centre `256px` at `1:1` with `+32px` margins on each side.
+    // Case 4: Fallback — centre `SRC_W` at `1:1` with `+32px` margins on each side.
     if !applied {
         col_repeats[0] += EXTRA / 2;
         col_repeats[SRC_W - 1] += EXTRA - EXTRA / 2;
@@ -936,6 +1309,46 @@ mod tests {
     }
 
     #[test]
+    fn reflow_never_stretches_ink_blocks_or_softbarless_monochrome_text() {
+        let (pw, ph) = (u32::from(crate::PANEL_W), u32::from(crate::PANEL_H));
+        let (uw, uh) = (256usize, 144usize); // not-a-panel-dimension
+        let white = Gray8::from_rgb(255, 255, 255);
+        let black = Gray8::from_rgb(0, 0, 0);
+        let pal = crate::theme_choice::current().palette();
+        let want_ink = Gray8::from_rgb(pal.black.0, pal.black.1, pal.black.2);
+
+        // 1. Monochrome screen WITHOUT standard 5-slot softkey gaps (e.g. full-screen browser
+        //    or custom virtual keyboard): a 1px vertical stem at `x = 11` must stay 1px wide!
+        let mut src = vec![white; uw * uh];
+        for x in 0..uw {
+            src[135 * uw + x] = black; // continuous bottom bar (no 4px softkey gaps)
+        }
+        for y in 30..40 {
+            src[y * uw + 11] = black; // 1px character stem
+        }
+        let mut dst = vec![Gray8(0); (pw * ph) as usize];
+        scale_gray8(&src, uw as u32, uh as u32, &mut dst, pw, ph, AppScaleMode::Reflow);
+        let stem_px = (0..pw as usize).filter(|&x| dst[48 * pw as usize + x] == want_ink).count();
+        assert_eq!(stem_px, 1, "1px glyph stem must remain 1px wide without Fill stretch");
+
+        // 2. Standard Flipper SoftBar screen with a dense row containing a 20px solid ink block
+        //    and alternating glyphs across the rest of the row: the 20px block must stay 20px!
+        let mut src2 = vec![white; uw * uh];
+        for x in 10..30 {
+            for y in 20..28 {
+                src2[y * uw + x] = black; // 20px wide filled block
+            }
+        }
+        for x in (32..250).step_by(2) {
+            src2[22 * uw + x] = black; // dense text columns across rest of line
+        }
+        scale_gray8(&src2, uw as u32, uh as u32, &mut dst, pw, ph, AppScaleMode::Reflow);
+        // Row `sy = 24` (shifted `+3px` to `dy = 27`) contains ONLY the 20px block — must stay 20px!
+        let block_w = (0..pw as usize).filter(|&x| dst[27 * pw as usize + x] == want_ink).count();
+        assert_eq!(block_w, 20, "ink block must stay 20px and never absorb +64 column repeats");
+    }
+
+    #[test]
     fn a_capture_packs_rgb565() {
         let (r, g, b) = (200u8, 100u8, 50u8);
         let src: Vec<u8> = std::iter::repeat([b, g, r, 0]).take(4).flatten().collect();
@@ -943,5 +1356,165 @@ mod tests {
         scale_from_xrgb(&src, 8, true, 2, 2, &mut dst, 2, 2, AppScaleMode::Fill);
         let want = Gray8::from_rgb(r, g, b);
         assert!(dst.iter().all(|p| *p == want));
+    }
+
+    #[test]
+    fn reflow_never_stretches_vertical_glyph_stems_or_misaligns_selector_chips() {
+        let (pw, ph) = (u32::from(crate::PANEL_W), u32::from(crate::PANEL_H));
+        let (uw, uh) = (256usize, 144usize); // not-a-panel-dimension
+        let white = Gray8::from_rgb(255, 255, 255);
+        let chip = Gray8::from_rgb(229, 229, 229);
+        let black = Gray8::from_rgb(0, 0, 0);
+        let pal = crate::theme_choice::current().palette();
+        let want_ink = Gray8::from_rgb(pal.black.0, pal.black.1, pal.black.2);
+
+        let mut src = vec![white; uw * uh];
+        for y in 0..13 {
+            for x in 0..uw {
+                src[y * uw + x] = black;
+            }
+        }
+        // Row 1 (`y = 31..42`): "City" vertical stem at `x = 8` (`y = 33..41`, 8px tall) +
+        // tinted chip `x = 71..251` with centred stem at `x = 161` (`y = 33..41`, 8px tall).
+        for y in 31..42 {
+            for x in 71..251 {
+                src[y * uw + x] = chip;
+            }
+        }
+        for y in 33..41 {
+            src[y * uw + 8] = black;
+            src[y * uw + 161] = black;
+        }
+
+        // Row 2 (`y = 61..72`): "Volume" 60% slider (`x = 71..179` black, `x = 179..251` chip,
+        // centred white glyph stem at `x = 161`).
+        for y in 61..72 {
+            for x in 71..179 {
+                src[y * uw + x] = black;
+            }
+            for x in 179..251 {
+                src[y * uw + x] = chip;
+            }
+        }
+        for y in 63..70 {
+            src[y * uw + 161] = white;
+        }
+
+        // Row 3 (`y = 80..96`): `SelectorFrame` with 1px top border (`y = 80`) and 2px bottom
+        // drop shadow (`y = 94, 95`), plus inner chip `x = 71..251` and centred stem `x = 161`.
+        for x in 4..252 {
+            src[80 * uw + x] = black;
+            src[94 * uw + x] = black;
+            src[95 * uw + x] = black;
+        }
+        for y in 81..94 {
+            src[y * uw + 3] = black;
+            src[y * uw + 252] = black;
+            for x in 71..251 {
+                src[y * uw + x] = chip;
+            }
+        }
+        for y in 84..91 {
+            src[y * uw + 161] = black;
+        }
+
+        // Slot 0 softkey at `y = 130..144`.
+        for x in 3..45 {
+            src[130 * uw + x] = black;
+        }
+
+        let mut dst = vec![Gray8(0); (pw * ph) as usize];
+        scale_gray8(&src, uw as u32, uh as u32, &mut dst, pw, ph, AppScaleMode::Reflow);
+
+        // 1. Vertical stem at `dx = 8` in Row 1 must stay 8px tall (never +3px stretched!).
+        let stem_h = (13..60usize).filter(|&dy| dst[dy * pw as usize + 8] == want_ink).count();
+        assert_eq!(stem_h, 8, "vertical glyph stems must never stretch vertically");
+
+        // 2. Both Row 1 and Row 3 (`SelectorFrame`) must keep their centred label at `dx = 193`
+        //    (`161 + 32`) and expand `SelectorFrame` full width (`dx = 3..316`).
+        let row1_dy = (13..60usize).find(|&dy| dst[dy * pw as usize + 8] == want_ink).unwrap();
+        assert_eq!(dst[row1_dy * pw as usize + 193], want_ink, "Row 1 chip label centred at dx=193");
+
+        let sel_mid_dy = (85..115usize)
+            .find(|&dy| dst[dy * pw as usize + 3] == want_ink && dst[dy * pw as usize + 193] == want_ink)
+            .expect("SelectorFrame left border stay at dx=3 and inner label centred at dx=193");
+        assert_eq!(dst[sel_mid_dy * pw as usize + 316], want_ink, "SelectorFrame right border expands to dx=316");
+    }
+
+    #[test]
+    fn reflow_keeps_virtual_keyboard_corner_tabs_and_continuous_tone_scenes_intact() {
+        let (pw, ph) = (u32::from(crate::PANEL_W), u32::from(crate::PANEL_H));
+        let (uw, uh) = (256usize, 144usize); // not-a-panel-dimension
+        let white = Gray8::from_rgb(255, 255, 255);
+        let black = Gray8::from_rgb(0, 0, 0);
+
+        // 1. Narrow corner tab (`x = 4..34`, `y = 128..142`) like upstream Browser's `[123]` tab:
+        //    must NOT be mistaken for a 48px SoftButton!
+        let mut kb = vec![white; uw * uh];
+        for x in 4..34 {
+            kb[128 * uw + x] = black;
+            kb[130 * uw + x] = black;
+        }
+        let mut dst = vec![Gray8(0); (pw * ph) as usize];
+        scale_gray8(&kb, uw as u32, uh as u32, &mut dst, pw, ph, AppScaleMode::Reflow);
+        let pal = crate::theme_choice::current().palette();
+        let want_ink = Gray8::from_rgb(pal.black.0, pal.black.1, pal.black.2);
+        // 1:1 centred at `(ox = 32, oy = 13)`: `sy = 128, sx = 10` lands at `(42, 141)`.
+        assert_eq!(dst[141 * pw as usize + 42], want_ink, "virtual keyboard corner tab stays 1:1 intact");
+
+        // 2. Continuous-tone greyscale image (`Tone Lab`): dark `Fl0` stays dark, bright `Ce255` stays bright!
+        let mut tone = vec![white; uw * uh];
+        for y in 26..uh {
+            for x in 0..uw {
+                let g = (64 + ((x + y) % 110)) as u8;
+                tone[y * uw + x] = Gray8::from_rgb(g, g, g);
+            }
+        }
+        tone[30 * uw + 20] = black;
+        tone[30 * uw + 21] = white;
+        scale_gray8(&tone, uw as u32, uh as u32, &mut dst, pw, ph, AppScaleMode::Reflow);
+        assert_eq!(dst[43 * pw as usize + 52], black, "continuous-tone black stays black (not inverted)");
+        assert_eq!(dst[43 * pw as usize + 53], white, "continuous-tone white stays white (not inverted)");
+    }
+
+    #[test]
+    fn detect_upstream_vkb_xrgb_matches_browser_address_bar_with_wide_pill_and_subtle_keycaps() {
+        let (uw, uh) = (256usize, 144usize); // not-a-panel-dimension
+        let mut xrgb = vec![255u8; uw * uh * 4];
+        fn set_px(buf: &mut [u8], uw: usize, x: usize, y: usize, g: u8) {
+            let p = (y * uw + x) * 4;
+            buf[p] = g;
+            buf[p + 1] = g;
+            buf[p + 2] = g;
+        }
+
+        // 1. Top 13px dark StatusBar.
+        for y in 0..13 {
+            for x in 0..uw {
+                set_px(&mut xrgb, uw, x, y, 0);
+            }
+        }
+        // 2. Wide grey URL input pill (`g = 196`) across `x = 40..216, y = 33..49`.
+        for y in 33..49 {
+            for x in 40..216 {
+                set_px(&mut xrgb, uw, x, y, 196);
+            }
+        }
+        assert!(!super::detect_upstream_vkb_xrgb(&xrgb, (uw * 4) as u32, false, uw as u32, uh as u32));
+
+        // 3. `kb_container` top edge at `y = 75` (`x = 6..250`) + subtle 13-key rows (`g = 232` borders).
+        for x in 6..250 {
+            set_px(&mut xrgb, uw, x, 75, 0);
+        }
+        for row_y in [78usize, 94, 110] {
+            for y in row_y..row_y + 13 {
+                for c in 0..13usize {
+                    let x0 = 10 + c * 18;
+                    set_px(&mut xrgb, uw, x0, y, 232);
+                    set_px(&mut xrgb, uw, x0 + 15, y, 232);
+                }
+            }
+        }
+        assert!(super::detect_upstream_vkb_xrgb(&xrgb, (uw * 4) as u32, false, uw as u32, uh as u32));
     }
 }

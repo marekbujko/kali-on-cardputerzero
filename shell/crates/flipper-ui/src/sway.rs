@@ -104,11 +104,15 @@ impl Host {
     /// socket sits beside it, and neither is handed to an app.
     pub fn start() -> io::Result<Self> {
         let dir = crate::wl::private_runtime_dir()?;
+        let real_bus = crate::ipc::runtime_dir().join("bus");
+        if real_bus.exists() {
+            let _ = std::os::unix::fs::symlink(&real_bus, dir.join("bus"));
+        }
         let config = dir.join("sway.conf");
         // No decorations, no bar, no cursor, no Xwayland: a hosted app is one window on
-        // an output nobody clicks. The ground is the panel's own dark surface, so an app
-        // that does not cover its surface leaves Kali Dark rather than sway's grey.
-        let (gr, gg, gb) = crate::theme_choice::ground_and_ink().0.to_rgb8();
+        // an output nobody clicks. Pure zero ground (`000000`) ensures unmapped outputs
+        // stay blank (`lit == 0`) until the hosted app actually paints its first frame.
+        let (gr, gg, gb) = (0u8, 0u8, 0u8);
         std::fs::write(
             &config,
             format!(

@@ -11,16 +11,46 @@
 
 #![cfg(feature = "bundle")]
 
+use std::cell::Cell;
 use std::io::Cursor;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use backhand::compression::Compressor;
 use backhand::{FilesystemCompressor, FilesystemWriter, NodeHeader};
 use flipper_ui::{app, bundle};
 
-/// A scratch tree of this process's own, and the cache and data homes pointed into
-/// it, so nothing here touches the real ~/.cache.
+thread_local! {
+    static HELD: Cell<bool> = const { Cell::new(false) };
+}
+
+struct SandboxDir {
+    path: PathBuf,
+    _guard: Option<MutexGuard<'static, ()>>,
+}
+
+impl Deref for SandboxDir {
+    type Target = PathBuf;
+    fn deref(&self) -> &PathBuf {
+        &self.path
+    }
+}
+
+impl AsRef<Path> for SandboxDir {
+    fn as_ref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for SandboxDir {
+    fn drop(&mut self) {
+        if self._guard.is_some() {
+            HELD.with(|h| h.set(false));
+        }
+    }
+}
+
 fn sandbox() -> PathBuf {
     static ROOT: OnceLock<PathBuf> = OnceLock::new();
     ROOT.get_or_init(|| {
@@ -34,12 +64,20 @@ fn sandbox() -> PathBuf {
     .clone()
 }
 
-/// A fresh Apps folder for one test.
-fn apps_folder(name: &str) -> PathBuf {
+/// A fresh Apps folder for one test, serialized across the shared XDG_CACHE_HOME.
+fn apps_folder(name: &str) -> SandboxDir {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    let guard = if HELD.with(Cell::get) {
+        None
+    } else {
+        let g = LOCK.get_or_init(|| Mutex::new(())).lock().unwrap_or_else(|e| e.into_inner());
+        HELD.with(|h| h.set(true));
+        Some(g)
+    };
     let dir = sandbox().join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("mkdir");
-    dir
+    SandboxDir { path: dir, _guard: guard }
 }
 
 /// Write a bundle at `path` holding `files` at its root and, optionally, a `.DirIcon`
@@ -377,7 +415,7 @@ fn a_user_app_shadows_the_one_the_image_ships() {
     std::fs::write(system.join("clock.js"), "// /// flipctl\n// name = \"Clock\"\n// ///\n")
         .unwrap();
 
-    let roots = [system.clone(), mine.clone()];
+    let roots = [system.to_path_buf(), mine.to_path_buf()];
     let shipped = bundle::discover_all(&roots);
     assert_eq!(
         shipped.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
@@ -418,7 +456,7 @@ fn a_folder_in_both_roots_is_one_folder() {
     std::fs::write(mine.join("Test Tools/mine.py"), "# /// flipctl\n# name = \"Mine\"\n# ///\n")
         .unwrap();
 
-    let apps = bundle::discover_all(&[system, mine]);
+    let apps = bundle::discover_all(&[system.to_path_buf(), mine.to_path_buf()]);
     assert_eq!(apps.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["LEDs", "Mine"]);
     for app in &apps {
         assert_eq!(app.group, ["Test Tools"], "both sit in the same group");

@@ -151,13 +151,23 @@ fn is_port(p: &str) -> bool {
 
 const MT7921_COMMON: &str = r#"
 RFK=/sys/class/rfkill/rfkill0
-DEV=/sys/bus/usb/devices/2-1.1
 RULE=/run/udev/rules.d/79-flipctl-mt7921.rules
 STATE=/run/flipctl-mt7921.rfkill
+PORT_STATE=/run/flipctl-mt7921.port
+find_mt7921_port() {
+    for d in /sys/bus/usb/devices/*; do
+        [ -f "$d/idVendor" ] && [ -f "$d/idProduct" ] || continue
+        if [ "$(cat "$d/idVendor" 2>/dev/null)" = "0e8d" ] && [ "$(cat "$d/idProduct" 2>/dev/null)" = "7961" ]; then
+            basename "$d"
+            return 0
+        fi
+    done
+    return 1
+}
 wait_dev() {
     i=0
     while [ $i -lt 150 ]; do
-        if [ "$1" = present ]; then [ -e $DEV ] && return 0; else [ -e $DEV ] || return 0; fi
+        if [ "$1" = present ]; then [ -e "$DEV" ] && return 0; else [ -e "$DEV" ] || return 0; fi
         sleep 0.1
         i=$((i + 1))
     done
@@ -165,55 +175,71 @@ wait_dev() {
 }
 "#;
 
-/// Take the chip for user `$1`: udev loads no driver for it and gives its node to the
-/// user, the drivers go, and a power cycle clears what they left in the chip. The rfkill
-/// state it was in is kept for the release.
-///
-/// The drivers are unloaded with the chip still powered. Unloading waits out a probe in
-/// progress, where a block mid-probe hung mt7921u for 13 s right after a release, and
-/// the driver shuts down talking to the chip instead of timing out on its absence.
+/// Take an onboard (`2-1.1`) or external USB (`0e8d:7961`) MT7921 adapter for user `$1`.
 const HOLD: &str = r#"
-[ "$(cat $RFK/name 2>/dev/null)" = "Onboard WiFi+BT" ] || { echo "no onboard Wi-Fi chip"; exit 1; }
 [ -e /run/udev/rules.d/79-mt7921-sdr.rules ] && { echo "held by mt7921-sdr-hold"; exit 1; }
-[ -e $RULE ] || cat $RFK/soft > $STATE
+PORT=$(find_mt7921_port) || { echo "no MT7921 USB adapter (0e8d:7961) attached"; exit 1; }
+DEV="/sys/bus/usb/devices/$PORT"
+echo "$PORT" > "$PORT_STATE"
 mkdir -p /run/udev/rules.d
-echo "SUBSYSTEM==\"usb\", KERNELS==\"2-1.1\", ATTRS{idVendor}==\"0e8d\", ATTRS{idProduct}==\"7961\", ENV{MODALIAS}=\"\", OWNER=\"$1\", MODE=\"0600\"" > $RULE
+echo "SUBSYSTEM==\"usb\", KERNELS==\"$PORT\", ATTRS{idVendor}==\"0e8d\", ATTRS{idProduct}==\"7961\", ENV{MODALIAS}=\"\", OWNER=\"$1\", MODE=\"0600\"" > $RULE
 udevadm control --reload
-modprobe -r mt7921u btusb
-echo 1 > $RFK/soft
-wait_dev absent || { echo "the chip did not power off"; exit 1; }
-echo 0 > $RFK/soft
-wait_dev present || { echo "the chip did not come back"; exit 1; }
+if [ "$(cat $RFK/name 2>/dev/null)" = "Onboard WiFi+BT" ] && [ "$PORT" = "2-1.1" ]; then
+    [ -e $STATE ] || cat $RFK/soft > $STATE
+    modprobe -r mt7921u btusb
+    echo 1 > $RFK/soft
+    wait_dev absent || { echo "the chip did not power off"; exit 1; }
+    echo 0 > $RFK/soft
+    wait_dev present || { echo "the chip did not come back"; exit 1; }
+else
+    modprobe -r mt7921u 2>/dev/null || true
+    for i in "$DEV"/"$PORT":*; do
+        [ -e "$i/driver/unbind" ] && echo "$(basename "$i")" > "$i/driver/unbind" 2>/dev/null || true
+    done
+    if [ -e "$DEV/authorized" ]; then
+        echo 0 > "$DEV/authorized" 2>/dev/null || true
+        echo 1 > "$DEV/authorized" 2>/dev/null || true
+    fi
+    node=$(printf /dev/bus/usb/%03d/%03d "$(cat "$DEV/busnum")" "$(cat "$DEV/devnum")")
+    [ -e "$node" ] && chown "$1" "$node"
+fi
 udevadm settle -t 5
-for i in "$DEV"/2-1.1:*; do
+for i in "$DEV"/"$PORT":*; do
     [ -e "$i/driver" ] && { echo "a driver is still bound to $(basename "$i")"; exit 1; }
 done
 exit 0
 "#;
 
-/// Give the chip back, and its rfkill state with it. Nothing to do without a hold.
-/// Blocked before the drivers load: a block while mt7921u probes hangs it for 30 s.
+/// Give the MT7921 chip back to `mt7921u` and restore rfkill state if onboard.
 const RELEASE: &str = r#"
 [ -e $RULE ] || exit 0
-echo 1 > $RFK/soft
-wait_dev absent || echo "the chip did not power off"
-rm -f $RULE
-udevadm control --reload
-modprobe mt7921u
-modprobe btusb
-was=$(cat $STATE 2>/dev/null || echo 0)
-rm -f $STATE
-[ "$was" = 1 ] || echo 0 > $RFK/soft
+PORT=$(cat "$PORT_STATE" 2>/dev/null || echo "2-1.1")
+DEV="/sys/bus/usb/devices/$PORT"
+if [ "$(cat $RFK/name 2>/dev/null)" = "Onboard WiFi+BT" ] && [ "$PORT" = "2-1.1" ]; then
+    echo 1 > $RFK/soft
+    wait_dev absent || echo "the chip did not power off"
+    rm -f $RULE "$PORT_STATE"
+    udevadm control --reload
+    modprobe mt7921u
+    modprobe btusb
+    was=$(cat $STATE 2>/dev/null || echo 0)
+    rm -f $STATE
+    [ "$was" = 1 ] || echo 0 > $RFK/soft
+else
+    rm -f $RULE "$PORT_STATE" $STATE
+    udevadm control --reload
+    if [ -e "$DEV/busnum" ] && [ -e "$DEV/devnum" ]; then
+        node=$(printf /dev/bus/usb/%03d/%03d "$(cat "$DEV/busnum")" "$(cat "$DEV/devnum")")
+        [ -e "$node" ] && chown root "$node"
+    fi
+    [ -e "$DEV/authorized" ] && { echo 0 > "$DEV/authorized" 2>/dev/null; echo 1 > "$DEV/authorized" 2>/dev/null; }
+    modprobe mt7921u 2>/dev/null || true
+fi
 exit 0
 "#;
 
 /// Stop the boot gadget so the port is free, keeping the unit that ran it in `$STATE`
-/// for the release. The claim's own check goes before this, so a kernel without what
-/// it needs leaves the boot gadget up.
-///
-/// The getty on the gadget's serial port goes first. While it holds /dev/ttyGS0,
-/// removing the ACM function waits for it in D state, and the gadget's stop with it.
-/// udev starts it again with the port.
+/// and saving CardputerZero's M5IOE1 USB-C OTG mux + 5V boost state in `$STATE.mux`.
 const GADGET_STOP: &str = r#"
 unit=$(systemctl list-units --state=active --no-legend --plain 'usb-*gadget.service' | awk '{print $1; exit}')
 [ -e $STATE ] || echo "$unit" > $STATE
@@ -228,23 +254,32 @@ if [ -x /usr/local/bin/cz-flipper-gadget ]; then
         [ -e "$STATE.cz" ] || echo "$cz_mode" > "$STATE.cz"
         /usr/local/bin/cz-flipper-gadget off >/dev/null 2>&1 || true
     fi
-    if [ -w /sys/class/leds/ext_usb_gpio_fun/brightness ]; then
-        echo 1 > /sys/class/leds/ext_usb_gpio_fun/brightness 2>/dev/null || true
+    if [ ! -e "$STATE.mux" ]; then
+        prev_mux=$(cat /sys/class/leds/ext_usb_gpio_fun/brightness 2>/dev/null || echo 0)
+        prev_5v=$(cat /sys/class/leds/ext_5v_out/brightness 2>/dev/null || echo 0)
+        echo "$prev_mux $prev_5v" > "$STATE.mux"
     fi
+    [ -w /sys/class/leds/ext_5v_out/brightness ] && echo 0 > /sys/class/leds/ext_5v_out/brightness 2>/dev/null || true
+    [ -w /sys/class/leds/ext_usb_gpio_fun/brightness ] && echo 1 > /sys/class/leds/ext_usb_gpio_fun/brightness 2>/dev/null || true
 fi
 for g in /sys/kernel/config/usb_gadget/*/UDC; do
     [ -n "$(cat "$g" 2>/dev/null)" ] && { echo "the port is held by gadget $(basename "$(dirname "$g")")"; exit 1; }
 done
 "#;
 
-/// Start the gadget `$STATE` says ran before the hold.
+/// Start the gadget `$STATE` says ran before the hold, or restore M5IOE1 USB Host mux.
 const GADGET_START: &str = r#"
 unit=$(cat $STATE 2>/dev/null || true)
 rm -f $STATE
 if [ -f "$STATE.cz" ] && [ -x /usr/local/bin/cz-flipper-gadget ]; then
     cz_prev=$(cat "$STATE.cz" 2>/dev/null || true)
-    rm -f "$STATE.cz"
+    rm -f "$STATE.cz" "$STATE.mux"
     [ -z "$cz_prev" ] || /usr/local/bin/cz-flipper-gadget "$cz_prev" >/dev/null 2>&1 &
+elif [ -f "$STATE.mux" ]; then
+    read -r prev_mux prev_5v < "$STATE.mux" || true
+    rm -f "$STATE.mux"
+    [ -n "$prev_mux" ] && [ -w /sys/class/leds/ext_usb_gpio_fun/brightness ] && echo "$prev_mux" > /sys/class/leds/ext_usb_gpio_fun/brightness 2>/dev/null || true
+    [ -n "$prev_5v" ] && [ -w /sys/class/leds/ext_5v_out/brightness ] && echo "$prev_5v" > /sys/class/leds/ext_5v_out/brightness 2>/dev/null || true
 fi
 [ -z "$unit" ] || systemctl start --no-block "$unit"
 exit 0

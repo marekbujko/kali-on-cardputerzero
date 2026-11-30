@@ -26,11 +26,6 @@ use std::time::{Duration, Instant};
 
 use wayland_client::protocol::{wl_buffer, wl_output, wl_registry, wl_seat, wl_shm, wl_shm_pool};
 use wayland_client::{delegate_noop, Connection, Dispatch, EventQueue, QueueHandle};
-#[cfg(feature = "gpu")]
-use wayland_protocols::wp::linux_dmabuf::zv1::client::{
-    zwp_linux_buffer_params_v1::{self, ZwpLinuxBufferParamsV1},
-    zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
-};
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
     zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1,
     zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1,
@@ -62,76 +57,191 @@ pub fn app_refresh() -> u32 {
         .unwrap_or(63)
 }
 
-/// The keymap handed to the virtual keyboard, and so to the app.
-///
-/// Written out rather than compiled from xkeyboard-config, both to keep
-/// libxkbcommon and its data files off the dependency list and because the device
-/// has ten keys, not a hundred. Keycodes are evdev codes plus 8, which is what XKB
-/// counts in; the protocol carries the evdev code and the compositor adds the
-/// offset. One level, no modifiers: there is no shift key to hold.
+/// Complete US QWERTY + Flipper two-level XKB keymap handed to `sway`'s virtual
+/// keyboard. Keycodes are Linux evdev codes + 8. Preserves every Flipper button
+/// (`Escape`, `4..8`, `Up/Down/Left/Right`, `Return`, `Tab`, `BackSpace`, `F1..F5`,
+/// `z/x/c/v/b/a`) while unlocking full shifted US QWERTY typing for `:8899` Web KVM
+/// and `Ctrl+K` Direct Keyboard mode on CardputerZero.
 pub(crate) const KEYMAP: &str = r#"xkb_keymap {
 xkb_keycodes "flipctl" {
     minimum = 8;
     maximum = 255;
     <ESC>  =   9;
+    <AE01> =  10;
+    <AE02> =  11;
+    <AE03> =  12;
     <AE04> =  13;
     <AE05> =  14;
     <AE06> =  15;
     <AE07> =  16;
     <AE08> =  17;
+    <AE09> =  18;
+    <AE10> =  19;
+    <AE11> =  20;
+    <AE12> =  21;
     <BKSP> =  22;
     <TAB>  =  23;
+    <AD01> =  24;
+    <AD02> =  25;
+    <AD03> =  26;
+    <AD04> =  27;
+    <AD05> =  28;
+    <AD06> =  29;
+    <AD07> =  30;
+    <AD08> =  31;
+    <AD09> =  32;
+    <AD10> =  33;
+    <AD11> =  34;
+    <AD12> =  35;
     <RTRN> =  36;
+    <LCTL> =  37;
+    <AC01> =  38;
+    <AC02> =  39;
+    <AC03> =  40;
+    <AC04> =  41;
+    <AC05> =  42;
+    <AC06> =  43;
+    <AC07> =  44;
+    <AC08> =  45;
+    <AC09> =  46;
+    <AC10> =  47;
+    <AC11> =  48;
+    <TLDE> =  49;
+    <LFSH> =  50;
+    <BKSL> =  51;
+    <AB01> =  52;
+    <AB02> =  53;
+    <AB03> =  54;
+    <AB04> =  55;
+    <AB05> =  56;
+    <AB06> =  57;
+    <AB07> =  58;
+    <AB08> =  59;
+    <AB09> =  60;
+    <AB10> =  61;
+    <RTSH> =  62;
+    <LALT> =  64;
+    <SPCE> =  65;
     <FK01> =  67;
     <FK02> =  68;
     <FK03> =  69;
     <FK04> =  70;
     <FK05> =  71;
-    <AC01> =  38;
-    <AB01> =  56;
-    <AB02> =  54;
-    <AB03> =  52;
-    <AB04> =  53;
-    <AB05> =  55;
+    <FK06> =  72;
+    <FK07> =  73;
+    <FK08> =  74;
+    <FK09> =  75;
+    <FK10> =  76;
+    <HOME> = 110;
     <UP>   = 111;
+    <PGUP> = 112;
     <LEFT> = 113;
     <RGHT> = 114;
+    <END>  = 115;
     <DOWN> = 116;
+    <PGDN> = 117;
+    <DELE> = 119;
 };
 xkb_types "flipctl" {
+    virtual_modifiers Alt;
     type "ONE_LEVEL" {
         modifiers = none;
         level_name[Level1] = "Any";
     };
+    type "TWO_LEVEL" {
+        modifiers = Shift;
+        map[Shift] = Level2;
+        level_name[Level1] = "Base";
+        level_name[Level2] = "Shift";
+    };
 };
 xkb_compat "flipctl" {
+    virtual_modifiers Alt;
+    interpret Shift_L+AnyOf(all) { action = SetMods(modifiers=Shift); };
+    interpret Shift_R+AnyOf(all) { action = SetMods(modifiers=Shift); };
+    interpret Control_L+AnyOf(all) { action = SetMods(modifiers=Control); };
+    interpret Alt_L+AnyOf(all) { action = SetMods(modifiers=Mod1); };
     interpret Any + AnyOf(all) { action = NoAction(); };
 };
 xkb_symbols "flipctl" {
     key <ESC>  { [ Escape ] };
-    key <AE04> { [ 4 ] };
-    key <AE05> { [ 5 ] };
-    key <AE06> { [ 6 ] };
-    key <AE07> { [ 7 ] };
-    key <AE08> { [ 8 ] };
+    key <AE01> { [ 1, exclam ] };
+    key <AE02> { [ 2, at ] };
+    key <AE03> { [ 3, numbersign ] };
+    key <AE04> { [ 4, dollar ] };
+    key <AE05> { [ 5, percent ] };
+    key <AE06> { [ 6, asciicircum ] };
+    key <AE07> { [ 7, ampersand ] };
+    key <AE08> { [ 8, asterisk ] };
+    key <AE09> { [ 9, parenleft ] };
+    key <AE10> { [ 0, parenright ] };
+    key <AE11> { [ minus, underscore ] };
+    key <AE12> { [ equal, plus ] };
     key <BKSP> { [ BackSpace ] };
     key <TAB>  { [ Tab ] };
+    key <AD01> { [ q, Q ] };
+    key <AD02> { [ w, W ] };
+    key <AD03> { [ e, E ] };
+    key <AD04> { [ r, R ] };
+    key <AD05> { [ t, T ] };
+    key <AD06> { [ y, Y ] };
+    key <AD07> { [ u, U ] };
+    key <AD08> { [ i, I ] };
+    key <AD09> { [ o, O ] };
+    key <AD10> { [ p, P ] };
+    key <AD11> { [ bracketleft, braceleft ] };
+    key <AD12> { [ bracketright, braceright ] };
     key <RTRN> { [ Return ] };
-    key <UP>   { [ Up ] };
-    key <DOWN> { [ Down ] };
-    key <LEFT> { [ Left ] };
-    key <RGHT> { [ Right ] };
+    key <LCTL> { [ Control_L ] };
+    key <AC01> { [ a, A ] };
+    key <AC02> { [ s, S ] };
+    key <AC03> { [ d, D ] };
+    key <AC04> { [ f, F ] };
+    key <AC05> { [ g, G ] };
+    key <AC06> { [ h, H ] };
+    key <AC07> { [ j, J ] };
+    key <AC08> { [ k, K ] };
+    key <AC09> { [ l, L ] };
+    key <AC10> { [ semicolon, colon ] };
+    key <AC11> { [ apostrophe, quotedbl ] };
+    key <TLDE> { [ grave, asciitilde ] };
+    key <LFSH> { [ Shift_L ] };
+    key <BKSL> { [ backslash, bar ] };
+    key <AB01> { [ z, Z ] };
+    key <AB02> { [ x, X ] };
+    key <AB03> { [ c, C ] };
+    key <AB04> { [ v, V ] };
+    key <AB05> { [ b, B ] };
+    key <AB06> { [ n, N ] };
+    key <AB07> { [ m, M ] };
+    key <AB08> { [ comma, less ] };
+    key <AB09> { [ period, greater ] };
+    key <AB10> { [ slash, question ] };
+    key <RTSH> { [ Shift_R ] };
+    key <LALT> { [ Alt_L ] };
+    key <SPCE> { [ space ] };
     key <FK01> { [ F1 ] };
     key <FK02> { [ F2 ] };
     key <FK03> { [ F3 ] };
     key <FK04> { [ F4 ] };
     key <FK05> { [ F5 ] };
-    key <AC01> { [ a ] };
-    key <AB01> { [ b ] };
-    key <AB02> { [ c ] };
-    key <AB03> { [ z ] };
-    key <AB04> { [ x ] };
-    key <AB05> { [ v ] };
+    key <FK06> { [ F6 ] };
+    key <FK07> { [ F7 ] };
+    key <FK08> { [ F8 ] };
+    key <FK09> { [ F9 ] };
+    key <FK10> { [ F10 ] };
+    key <HOME> { [ Home ] };
+    key <UP>   { [ Up ] };
+    key <PGUP> { [ Prior ] };
+    key <LEFT> { [ Left ] };
+    key <RGHT> { [ Right ] };
+    key <END>  { [ End ] };
+    key <DOWN> { [ Down ] };
+    key <PGDN> { [ Next ] };
+    key <DELE> { [ Delete ] };
+    modifier_map Shift   { <LFSH>, <RTSH> };
+    modifier_map Control { <LCTL> };
+    modifier_map Mod1    { <LALT> };
 };
 };
 "#;
@@ -162,6 +272,8 @@ pub struct Session {
     /// Whether the hosted process group is currently frozen via `SIGSTOP` while
     /// hidden in the background so idle apps consume 0% CPU and 0 wakeups/sec.
     paused: bool,
+    /// Active XKB depressed modifier mask (`1 = Shift`, `4 = Control`, `8 = Mod1`).
+    mods: u32,
 }
 
 /// The handover between the thread that reads frames and the loop that shows them.
@@ -185,6 +297,7 @@ struct Frames {
     /// still frame is not published, and the count says how long it has been still,
     /// which is what lets the caller slow the app's output down.
     still: AtomicU64,
+    vkb_active: AtomicBool,
 }
 
 /// What the reader has been asked for. Continuous while an app is on the panel, one
@@ -217,18 +330,7 @@ struct Grab {
     /// What the panel takes.
     dw: u32,
     dh: u32,
-    /// The two buffers screencopy copies into, and the request outstanding on each.
-    #[cfg(feature = "gpu")]
-    buffers: [Option<Copied>; 2],
-    #[cfg(feature = "gpu")]
-    pending: [Option<ZwlrScreencopyFrameV1>; 2],
-}
-
-/// A `wl_buffer` over the dmabuf we allocated, and the size it was made for.
-#[cfg(feature = "gpu")]
-struct Copied {
-    buffer: wl_buffer::WlBuffer,
-    size: (u32, u32),
+    last_vkb: bool,
 }
 
 /// Shared memory the compositor copies a frame into.
@@ -280,12 +382,6 @@ struct State {
     /// One per buffer, because a request is outstanding on each: a single set of flags
     /// would have the two frames answering for each other.
     capture: [Capture; 2],
-    /// The factory for wrapping our dmabuf as a `wl_buffer`.
-    #[cfg(feature = "gpu")]
-    dmabuf: Option<ZwpLinuxDmabufV1>,
-    /// What screencopy says a dmabuf copy needs: format and size.
-    #[cfg(feature = "gpu")]
-    offered: Option<(u32, u32, u32)>,
 }
 
 impl Grab {
@@ -336,111 +432,6 @@ impl Grab {
     /// Capture whatever is on the output now, changed or not.
     pub fn frame_now(&mut self, timeout: Duration, out: &mut [u8]) -> io::Result<bool> {
         self.capture(timeout, false, out)
-    }
-
-    /// Ask the compositor to copy the next frame into the buffer in `slot`.
-    ///
-    /// Returns without waiting: the point of two buffers is that the copy runs while
-    /// the other frame is being converted and put on the panel.
-    #[cfg(feature = "gpu")]
-    fn request_copy(
-        &mut self,
-        converter: &mut crate::gpu::Converter,
-        slot: usize,
-        timeout: Duration,
-    ) -> io::Result<bool> {
-        let manager = self.state.screencopy.clone().unwrap();
-        let output = self.chosen()?;
-        let Some(dmabuf) = self.state.dmabuf.clone() else {
-            return Err(io::Error::other("compositor has no linux-dmabuf"));
-        };
-        let qh = self.queue.handle();
-
-        self.state.capture[slot] = Capture::default();
-        self.state.offered = None;
-        let frame = manager.capture_output(0, &output, &qh, slot);
-
-        // The compositor says what a dmabuf copy needs before anything is allocated.
-        let deadline = Instant::now() + timeout;
-        while !self.state.capture[slot].described {
-            if !self.pump(deadline)? || self.state.capture[slot].failed {
-                frame.destroy();
-                return Ok(false);
-            }
-        }
-        let Some((fourcc, w, h)) = self.state.offered else {
-            frame.destroy();
-            return Err(io::Error::other("screencopy offered no dmabuf"));
-        };
-
-        // One buffer per slot for as long as the size holds: allocating is an export
-        // and a round trip, and the size changes only when the app's output does.
-        if self.buffers[slot].as_ref().is_none_or(|b| b.size != (w, h)) {
-            // In the format screencopy named, because a buffer the compositor will not
-            // take is a fatal protocol error rather than a refusal.
-            let target = converter.allocate(slot, fourcc, w, h)?;
-            let params = dmabuf.create_params(&qh, ());
-            for (index, plane) in target.planes.iter().enumerate() {
-                params.add(
-                    plane.fd.as_fd(),
-                    index as u32,
-                    plane.offset,
-                    plane.stride,
-                    (target.modifier >> 32) as u32,
-                    (target.modifier & 0xffff_ffff) as u32,
-                );
-            }
-            let buffer = params.create_immed(
-                w as i32,
-                h as i32,
-                target.fourcc,
-                zwp_linux_buffer_params_v1::Flags::empty(),
-                &qh,
-                (),
-            );
-            params.destroy();
-            self.buffers[slot] = Some(Copied { buffer, size: (w, h) });
-        }
-        let buffer = self.buffers[slot].as_ref().unwrap().buffer.clone();
-
-        // Plain `copy`, always. `copy_with_damage` waits for damage *after* the request
-        // and copies on the repaint after that, so two of the compositor's frames go by
-        // for each of ours: it measured 30ms a frame where a plain copy needs one
-        // repaint. A still app then produces identical frames, which is answered by not
-        // publishing a frame that has not changed.
-        frame.copy(&buffer);
-        self.pending[slot] = Some(frame);
-        Ok(true)
-    }
-
-    /// Wait for the copy in `slot`, then convert it into `out`.
-    ///
-    /// `zwlr_screencopy` rather than the deprecated `zwlr_export_dmabuf`: the export
-    /// protocol hands over the compositor's front buffer, which it goes on drawing
-    /// into, so a converted frame can be from another moment. A copy into a buffer we
-    /// own is finished when `ready` arrives. It costs a wait for the compositor's next
-    /// repaint, which is what the second buffer is for.
-    #[cfg(feature = "gpu")]
-    fn collect_copy(
-        &mut self,
-        converter: &mut crate::gpu::Converter,
-        slot: usize,
-        timeout: Duration,
-        out: &mut [u8],
-    ) -> io::Result<bool> {
-        let Some(frame) = self.pending[slot].take() else {
-            return Ok(false);
-        };
-        let deadline = Instant::now() + timeout;
-        while !self.state.capture[slot].ready {
-            if !self.pump(deadline)? || self.state.capture[slot].failed {
-                frame.destroy();
-                return Ok(false);
-            }
-        }
-        frame.destroy();
-        converter.convert_into(slot, false, out)?;
-        Ok(true)
     }
 
     fn capture(&mut self, timeout: Duration, on_change: bool, out: &mut [u8]) -> io::Result<bool> {
@@ -533,6 +524,7 @@ impl Grab {
         let Some(shm) = self.shm.as_ref() else { return };
         let bgr = matches!(shm.format, wl_shm::Format::Xrgb8888 | wl_shm::Format::Argb8888);
         let src = unsafe { std::slice::from_raw_parts(shm.map, shm.len) };
+        self.last_vkb = crate::scale::detect_upstream_vkb_xrgb(src, shm.stride, bgr, self.w, self.h);
         // Letterbox bars are the caller's black, not the last frame's edges.
         out.fill(0);
         crate::scale::fit_from_xrgb(
@@ -586,10 +578,6 @@ impl Session {
             screencopy: None,
             keyboards: None,
             capture: [Capture::default(), Capture::default()],
-            #[cfg(feature = "gpu")]
-            dmabuf: None,
-            #[cfg(feature = "gpu")]
-            offered: None,
         };
         for g in globals.contents().clone_list() {
             match g.interface.as_str() {
@@ -610,10 +598,6 @@ impl Session {
                 "zwlr_screencopy_manager_v1" => {
                     state.screencopy =
                         Some(globals.registry().bind(g.name, 3.min(g.version), &qh, ()))
-                }
-                #[cfg(feature = "gpu")]
-                "zwp_linux_dmabuf_v1" if g.version >= 3 => {
-                    state.dmabuf = Some(globals.registry().bind(g.name, 3.min(g.version), &qh, ()))
                 }
                 "zwp_virtual_keyboard_manager_v1" => {
                     state.keyboards =
@@ -648,6 +632,17 @@ impl Session {
         } else {
             format!("exec {command}")
         };
+        let real_rt = runtime_dir();
+        let real_bus = real_rt.join("bus");
+        if real_bus.exists() {
+            let _ = std::os::unix::fs::symlink(&real_bus, host_dir.join("bus"));
+        }
+        let home = crate::app::home();
+        for media_dir in ["Recordings", "Videos", "Pictures"] {
+            let _ = std::fs::create_dir_all(home.join(media_dir));
+        }
+        const LOW_RAM_CHROMIUM: &str = "--no-default-browser-check --no-first-run --disable-pings --media-router=0 --no-proxy-server --no-sandbox --no-zygote --in-process-gpu --disable-gpu --disable-gpu-compositing --disable-software-rasterizer --disable-webgl --disable-webgl2 --disable-3d-apis --disable-accelerated-2d-canvas --disable-accelerated-video-decode --renderer-process-limit=1 --disable-site-isolation-trials --disable-extensions --disable-component-extensions-with-background-pages --disable-background-networking --disable-sync --disable-translate --disable-dev-shm-usage --mute-audio --autoplay-policy=user-gesture-required --disk-cache-size=1 --media-cache-size=1 --aggressive-cache-discard --skia-resource-cache-limit-mb=8 --skia-font-cache-limit-mb=2 --num-raster-threads=1 --blink-settings=imageAnimationPolicy=2 --disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,BackForwardCache,Prerender2,SitePerProcess,IsolateOrigins,SpareRendererForSitePerProcess,AudioServiceOutOfProcess,PaintHolding --js-flags=--max-old-space-size=32,--optimize-for-size";
+
         let mut cmd = Command::new("/bin/sh");
         cmd.arg("-c")
             .arg(&line)
@@ -660,6 +655,8 @@ impl Session {
             .env("SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR", "0")
             .env("GDK_BACKEND", "wayland")
             .env("CLUTTER_BACKEND", "wayland")
+            .env("CHROMIUM_FLAGS", LOW_RAM_CHROMIUM)
+            .env("CHROMIUM_USER_FLAGS", LOW_RAM_CHROMIUM)
             // Hosted, as opposed to started from a desktop: a bundle's AppRun runs
             // its program when this is set and hands the file to flipctl when not.
             .env("FLIPCTL_HOSTED", "1")
@@ -668,6 +665,9 @@ impl Session {
             .env_remove("SWAYSOCK")
             .env_remove("WAYLAND_SOCKET")
             .stdin(Stdio::null());
+        if real_bus.exists() {
+            cmd.env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}", real_bus.display()));
+        }
         if audio {
             sound(host_dir, &mut cmd);
         }
@@ -702,10 +702,7 @@ impl Session {
             h,
             dw: u32::from(crate::PANEL_W),
             dh: u32::from(crate::PANEL_H),
-            #[cfg(feature = "gpu")]
-            buffers: [None, None],
-            #[cfg(feature = "gpu")]
-            pending: [None, None],
+            last_vkb: false,
         };
 
         let frames = Arc::new(Frames {
@@ -715,6 +712,7 @@ impl Session {
             ready: Condvar::new(),
             stop: AtomicBool::new(false),
             still: AtomicU64::new(0),
+            vkb_active: AtomicBool::new(false),
         });
         let reader = std::thread::Builder::new().name("flipctl-capture".into()).spawn({
             let frames = frames.clone();
@@ -731,6 +729,7 @@ impl Session {
             seen: 0,
             streaming: false,
             paused: false,
+            mods: 0,
         })
     }
 
@@ -787,10 +786,89 @@ impl Session {
         self.app.id()
     }
 
-    /// Press or release one key, by evdev code.
+    /// Press or release one key, by evdev code, updating XKB modifier state when a
+    /// physical or Web KVM modifier key (`Shift`, `Ctrl`, `Alt`) transitions.
     pub fn key(&mut self, code: u32, down: bool) {
+        let mod_bit = match code {
+            42 | 54 => 1u32, // Shift
+            29 | 97 => 4u32, // Control
+            56 | 100 => 8u32, // Mod1 (Alt)
+            _ => 0,
+        };
         let ms = self.started.elapsed().as_millis() as u32;
         self.keyboard.key(ms, code, u32::from(down));
+        if mod_bit != 0 {
+            if down {
+                self.mods |= mod_bit;
+            } else {
+                self.mods &= !mod_bit;
+            }
+            self.keyboard.modifiers(self.mods, 0, 0, 0);
+        }
+        let _ = self.conn.flush();
+    }
+
+    /// Deliver a translated CardputerZero [`crate::evdev::TypedEvent`] (including
+    /// `TCA8418` `Sym` punctuation and `Shift` uppercase) over the Wayland virtual keyboard.
+    #[cfg(feature = "device")]
+    pub fn send_typed(&mut self, tev: crate::evdev::TypedEvent) {
+        use crate::evdev::TypedEvent;
+        let mapped: Option<(u32, bool, bool)> = match tev {
+            TypedEvent::Char(ch) => ascii_to_evdev(ch).map(|(c, sh)| (c, sh, false)),
+            TypedEvent::CtrlChar(ch) => ascii_to_evdev(ch.to_ascii_lowercase())
+                .map(|(c, _)| (c, false, true)),
+            TypedEvent::Backspace => Some((14, false, false)),
+            TypedEvent::Delete => Some((111, false, false)),
+            TypedEvent::Enter => Some((28, false, false)),
+            TypedEvent::Esc => Some((1, false, false)),
+            TypedEvent::Left => Some((105, false, false)),
+            TypedEvent::Right => Some((106, false, false)),
+            TypedEvent::Up => Some((103, false, false)),
+            TypedEvent::Down => Some((108, false, false)),
+            TypedEvent::Home => Some((102, false, false)),
+            TypedEvent::End => Some((107, false, false)),
+            TypedEvent::F6 => Some((64, false, false)),
+            TypedEvent::F8 => Some((66, false, false)),
+        };
+        let Some((code, shift, ctrl)) = mapped else { return };
+        let ms = self.started.elapsed().as_millis() as u32;
+        let temp_mods = (if shift { 1u32 } else { 0 }) | (if ctrl { 4u32 } else { 0 });
+        if temp_mods != 0 {
+            self.keyboard.modifiers(self.mods | temp_mods, 0, 0, 0);
+        }
+        self.keyboard.key(ms, code, 1);
+        self.keyboard.key(ms.wrapping_add(1), code, 0);
+        if temp_mods != 0 {
+            self.keyboard.modifiers(self.mods, 0, 0, 0);
+        }
+        let _ = self.conn.flush();
+    }
+
+    /// True when the latest captured `256x144` frame displays upstream Flipper's
+    /// on-screen virtual keyboard (`TextInputBody`).
+    pub fn vkb_active(&self) -> bool {
+        self.frames.vkb_active.load(Ordering::Relaxed)
+    }
+
+    /// Emit a batch of synchronous `FlipperKey` taps over the Wayland virtual keyboard.
+    pub fn tap_flipper_keys(&mut self, keys: &[crate::key::FlipperKey]) {
+        if keys.is_empty() {
+            return;
+        }
+        if self.mods != 0 {
+            self.keyboard.modifiers(0, 0, 0, 0);
+        }
+        let mut ms = self.started.elapsed().as_millis() as u32;
+        for &k in keys {
+            let code = u32::from(k.to_evdev());
+            self.keyboard.key(ms, code, 1);
+            ms = ms.wrapping_add(1);
+            self.keyboard.key(ms, code, 0);
+            ms = ms.wrapping_add(1);
+        }
+        if self.mods != 0 {
+            self.keyboard.modifiers(self.mods, 0, 0, 0);
+        }
         let _ = self.conn.flush();
     }
 
@@ -943,38 +1021,6 @@ fn read_frames(mut grab: Grab, frames: Arc<Frames>) {
     let mut held_back = 0u32;
     let mut last_scale = crate::scale::current_mode();
     let mut last_theme = crate::theme_choice::current();
-    // Which of the two buffers the outstanding request belongs to.
-    #[cfg(feature = "gpu")]
-    let mut slot = 0usize;
-    // Built here rather than handed over: an EGL context is current on the thread that
-    // created it, and this is the thread that will use it.
-    // FLIPCTL_NO_GPU takes the CPU pass instead, which is how "is it the GPU path or
-    // the capture" gets answered in one binary.
-    #[cfg(feature = "gpu")]
-    let mut gpu = if std::env::var_os("FLIPCTL_NO_GPU").is_some() {
-        eprintln!("wl: GPU conversion disabled, reading on the CPU");
-        None
-    } else {
-        match crate::gpu::Converter::new(u32::from(crate::PANEL_W), u32::from(crate::PANEL_H)) {
-            Ok(c) => {
-                eprintln!("wl: frames converted on the GPU");
-                Some(c)
-            }
-            Err(e) => {
-                eprintln!("wl: no GPU conversion ({e}), reading on the CPU");
-                None
-            }
-        }
-    };
-    // One request in flight before the first collection, or there would be nothing to
-    // collect and every frame would pay the compositor's wait in full.
-    #[cfg(feature = "gpu")]
-    if let Some(converter) = gpu.as_mut() {
-        if let Err(e) = grab.request_copy(converter, slot, Duration::from_millis(120)) {
-            eprintln!("wl: GPU capture unusable ({e}), reading on the CPU");
-            gpu = None;
-        }
-    }
 
     loop {
         if frames.stop.load(Ordering::Acquire) {
@@ -1014,49 +1060,12 @@ fn read_frames(mut grab: Grab, frames: Arc<Frames>) {
         let deadline =
             if streaming { Duration::from_millis(120) } else { Duration::from_millis(1200) };
         let mut next = vec![0u8; usize::from(crate::PANEL_W) * usize::from(crate::PANEL_H) * 2];
-        #[cfg(feature = "gpu")]
-        let taken = match gpu.as_mut() {
-            Some(converter) => {
-                // Collect the copy that was asked for last time round, then ask for the
-                // next one straight away, so the compositor's copy overlaps the
-                // conversion and the panel commit rather than following them.
-                let ready = grab.collect_copy(converter, slot, deadline, &mut next);
-                let outcome = match ready {
-                    Ok(got) => {
-                        slot = 1 - slot;
-                        match grab.request_copy(converter, slot, deadline) {
-                            Ok(_) => Ok(got),
-                            Err(e) => Err(e),
-                        }
-                    }
-                    Err(e) => Err(e),
-                };
-                match outcome {
-                    Ok(got) => Ok(got),
-                    Err(e) => {
-                        // Said once: a capture that cannot work will not start working,
-                        // and the CPU path shows the app meanwhile.
-                        eprintln!("wl: GPU capture unusable ({e}), reading on the CPU");
-                        gpu = None;
-                        grab.frame(deadline, &mut next)
-                    }
-                }
-            }
-            None => {
-                if once && !streaming {
-                    grab.frame_now(deadline, &mut next)
-                } else {
-                    grab.frame(deadline, &mut next)
-                }
-            }
-        };
         let cur_scale = crate::scale::current_mode();
         let cur_theme = crate::theme_choice::current();
         let style_changed = cur_scale != last_scale || cur_theme != last_theme;
         last_scale = cur_scale;
         last_theme = cur_theme;
 
-        #[cfg(not(feature = "gpu"))]
         let taken = if (once && !streaming) || (style_changed && drew_yet) {
             grab.frame_now(deadline, &mut next)
         } else {
@@ -1088,14 +1097,18 @@ fn read_frames(mut grab: Grab, frames: Arc<Frames>) {
                 // until the app has drawn once; after that anything goes out, because
                 // an app is allowed to draw black.
                 if !drew_yet {
-                    let lit = next.iter().filter(|b| **b != 0).count();
-                    if lit == 0 {
+                    let pixels = crate::pixel::from_bytes(&next);
+                    let first = pixels.first().copied().unwrap_or(crate::pixel::Gray8(0));
+                    let uniform = pixels.iter().all(|&p| p == first);
+                    if first.0 == 0 || (uniform && held_back < 25) {
                         held_back += 1;
                         continue;
                     }
+                    let lit = next.iter().filter(|b| **b != 0).count();
                     eprintln!("wl: first frame has {lit} lit bytes, {held_back} blank held back");
                     drew_yet = true;
                 }
+                frames.vkb_active.store(grab.last_vkb, Ordering::Relaxed);
                 // Is there a picture in it at all? Counted only when asked for, since
                 // it is a pass over the frame: FLIPCTL_FRAMELOG=1.
                 if std::env::var_os("FLIPCTL_FRAMELOG").is_some() && generation % 10 == 1 {
@@ -1147,27 +1160,112 @@ fn speaker() -> String {
         .unwrap_or_else(|_| "alsa_output.platform-sound.stereo-fallback".into())
 }
 
-/// Let one app reach the sound server, playing on the panel's speaker.
-///
-/// The sockets are linked into the app's private runtime directory rather than handed
-/// over as paths, so anything that looks where the convention says to look finds them:
-/// PipeWire's own clients, PulseAudio's, and ALSA's through the plugin that ships here.
-/// Both pins are set because they answer to different clients: `PIPEWIRE_NODE` steers
-/// native and ALSA-bridged ones, `PULSE_SINK` the PulseAudio ones.
-///
-/// No device access is involved. Sound travels over a socket, so `DevicePolicy=closed`
-/// stays as it is and nothing can take the codec for itself.
+fn microphone() -> String {
+    std::env::var("FLIPCTL_AUDIO_SOURCE")
+        .unwrap_or_else(|_| "alsa_input.platform-sound.stereo-fallback".into())
+}
+
+/// Let one app reach the sound server, playing on the panel's speaker and recording
+/// from the onboard ES8389 microphone.
 fn sound(dir: &Path, cmd: &mut Command) {
     let real = runtime_dir();
-    for name in ["pipewire-0", "pulse"] {
-        let from = real.join(name);
-        if from.exists() {
-            let _ = std::os::unix::fs::symlink(&from, dir.join(name));
-        }
+    let pw = real.join("pipewire-0");
+    if pw.exists() {
+        let _ = std::os::unix::fs::symlink(&pw, dir.join("pipewire-0"));
+    }
+    let pulse_sock = real.join("pulse/native");
+    if pulse_sock.exists() {
+        cmd.env("PULSE_SERVER", format!("unix:{}", pulse_sock.display()));
     }
     let sink = speaker();
+    let source = microphone();
     cmd.env("PIPEWIRE_NODE", &sink);
     cmd.env("PULSE_SINK", &sink);
+    cmd.env("PULSE_SOURCE", &source);
+}
+
+/// Map a printable ASCII character (`0x20..=0x7e`) to `(evdev_code, shift)` under `KEYMAP`.
+pub(crate) fn ascii_to_evdev(ch: char) -> Option<(u32, bool)> {
+    Some(match ch {
+        'a'..='z' => (letter_evdev(ch)?, false),
+        'A'..='Z' => (letter_evdev(ch.to_ascii_lowercase())?, true),
+        '1' => (2, false),
+        '!' => (2, true),
+        '2' => (3, false),
+        '@' => (3, true),
+        '3' => (4, false),
+        '#' => (4, true),
+        '4' => (5, false),
+        '$' => (5, true),
+        '5' => (6, false),
+        '%' => (6, true),
+        '6' => (7, false),
+        '^' => (7, true),
+        '7' => (8, false),
+        '&' => (8, true),
+        '8' => (9, false),
+        '*' => (9, true),
+        '9' => (10, false),
+        '(' => (10, true),
+        '0' => (11, false),
+        ')' => (11, true),
+        '-' => (12, false),
+        '_' => (12, true),
+        '=' => (13, false),
+        '+' => (13, true),
+        '[' => (26, false),
+        '{' => (26, true),
+        ']' => (27, false),
+        '}' => (27, true),
+        ';' => (39, false),
+        ':' => (39, true),
+        '\'' => (40, false),
+        '"' => (40, true),
+        '`' => (41, false),
+        '~' => (41, true),
+        '\\' => (43, false),
+        '|' => (43, true),
+        ',' => (51, false),
+        '<' => (51, true),
+        '.' => (52, false),
+        '>' => (52, true),
+        '/' => (53, false),
+        '?' => (53, true),
+        ' ' => (57, false),
+        _ => return None,
+    })
+}
+
+fn letter_evdev(ch: char) -> Option<u32> {
+    Some(match ch {
+        'q' => 16,
+        'w' => 17,
+        'e' => 18,
+        'r' => 19,
+        't' => 20,
+        'y' => 21,
+        'u' => 22,
+        'i' => 23,
+        'o' => 24,
+        'p' => 25,
+        'a' => 30,
+        's' => 31,
+        'd' => 32,
+        'f' => 33,
+        'g' => 34,
+        'h' => 35,
+        'j' => 36,
+        'k' => 37,
+        'l' => 38,
+        'z' => 44,
+        'x' => 45,
+        'c' => 46,
+        'v' => 47,
+        'b' => 48,
+        'n' => 49,
+        'm' => 50,
+        _ => return None,
+    })
 }
 
 /// A sealed anonymous file holding `bytes`, for handing to the compositor.
@@ -1228,10 +1326,6 @@ impl Dispatch<ZwlrScreencopyFrameV1, usize> for State {
                 state.capture[(*slot).min(1)].height = height;
                 state.capture[(*slot).min(1)].stride = stride;
             }
-            #[cfg(feature = "gpu")]
-            zwlr_screencopy_frame_v1::Event::LinuxDmabuf { format, width, height } => {
-                state.offered = Some((format, width, height));
-            }
             zwlr_screencopy_frame_v1::Event::BufferDone => {
                 state.capture[(*slot).min(1)].described = true
             }
@@ -1279,7 +1373,23 @@ delegate_noop!(State: ignore wl_buffer::WlBuffer);
 delegate_noop!(State: ignore ZwlrScreencopyManagerV1);
 delegate_noop!(State: ignore ZwpVirtualKeyboardManagerV1);
 delegate_noop!(State: ignore ZwpVirtualKeyboardV1);
-#[cfg(feature = "gpu")]
-delegate_noop!(State: ignore ZwpLinuxDmabufV1);
-#[cfg(feature = "gpu")]
-delegate_noop!(State: ignore ZwpLinuxBufferParamsV1);
+
+#[cfg(test)]
+mod tests {
+    use super::{ascii_to_evdev, KEYMAP};
+
+    #[test]
+    fn ascii_table_covers_every_printable_us_qwerty_character() {
+        for b in 0x20u8..=0x7e {
+            let ch = b as char;
+            let (evdev, _shift) =
+                ascii_to_evdev(ch).unwrap_or_else(|| panic!("missing evdev mapping for {ch:?}"));
+            let xkb_code = format!("= {:>3};", evdev + 8);
+            assert!(
+                KEYMAP.contains(&xkb_code),
+                "KEYMAP missing XKB keycode {} for {ch:?} (evdev {evdev})",
+                evdev + 8
+            );
+        }
+    }
+}
