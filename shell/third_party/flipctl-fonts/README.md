@@ -39,4 +39,4 @@ Minor glyphs adjustments for FlipCTL based on original work by **Yana Odobesku**
 
 ## Font editing
 
-The `.glyphs` sources are edited in [Glyphs.app](https://glyphsapp.com)
+Upstream `.glyphs` source files (edited in [Glyphs.app](https://glyphsapp.com)) live at <https://github.com/flipperdevices/flipctl-fonts>.
