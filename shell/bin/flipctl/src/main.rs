@@ -8751,9 +8751,14 @@ fn panel(
                         demo::Act::HostApp(bundle_key) => {
                             apps = flipper_ui::bundle::discover_all(&flipper_ui::bundle::roots());
                             apps_dirty = true;
+                            let want_fap = format!("{bundle_key}.fap.sh");
+                            let want_suffix = format!("-{bundle_key}");
                             if let Some(at) = apps.iter().position(|a| {
                                 a.key == *bundle_key
-                                    || a.bundle.file_name().is_some_and(|n| n == *bundle_key)
+                                    || a.key.ends_with(&want_suffix)
+                                    || a.bundle
+                                        .file_name()
+                                        .is_some_and(|n| n == *bundle_key || n == want_fap.as_str())
                             }) {
                                 press.cancel();
                                 let _ = begin_app!(at as i32);

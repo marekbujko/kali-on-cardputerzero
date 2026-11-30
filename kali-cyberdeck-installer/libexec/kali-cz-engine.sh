@@ -475,17 +475,18 @@ fi
 EOF
     chmod 0755 "$WORK/kali_root/usr/local/bin/cz-boot-stock"
 
-    mkdir -p "$WORK/kali_root/home/kali/Apps"
-    cat > "$WORK/kali_root/home/kali/Apps/boot-stock-os.fap.sh" <<'EOF'
+    mkdir -p "$WORK/kali_root/home/kali/Apps/System"
+    rm -f "$WORK/kali_root/home/kali/Apps/boot-stock-os.fap.sh"
+    cat > "$WORK/kali_root/home/kali/Apps/System/boot-stock-os.fap.sh" <<'EOF'
 #!/bin/sh
 # /// flipctl
 # name = "Boot Stock OS"
-# folder = "Tools"
+# icon = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAA4AAAAOCAYAAAAfSC3RAAAAT0lEQVR42pWSSQoAIBDD+v9Px4sXD10UBMGJZqqSxJ1u4GoIMGZdYRKUYMzNUZsAWG0NgVnlZNI30nOtSqSeGFO2QDtQa6qs2iohff3bBz7J30y0EhsXMgAAAABJRU5ErkJggg=="
 # runtime = ""
 # ///
 exec sudo -n /usr/local/bin/cz-boot-stock
 EOF
-    chmod 0755 "$WORK/kali_root/home/kali/Apps/boot-stock-os.fap.sh"
+    chmod 0755 "$WORK/kali_root/home/kali/Apps/System/boot-stock-os.fap.sh"
     chown -R 1000:1000 "$WORK/kali_root/home/kali/Apps" 2>/dev/null || true
 
     if [ -d "$WORK/kali_root/usr/share/APPLaunch/applications" ]; then

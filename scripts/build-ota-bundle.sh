@@ -137,7 +137,8 @@ for s in cz-kali-menu cz-kali-pkgs cz-usb-gadget cz-flipper-gadget cz-badusb \
 done
 
 cp -a "$PREBUILT_DIR/share/czctl/assets/remote" "$PAYLOAD/usr/share/czctl/assets/remote"
-install -m 755 "$REPO_ROOT/overlays/apps/"*.fap.sh "$PAYLOAD/usr/share/czctl/apps/"
+cp -a "$REPO_ROOT/overlays/apps/." "$PAYLOAD/usr/share/czctl/apps/"
+find "$PAYLOAD/usr/share/czctl/apps" -type f -name '*.fap.sh' -exec chmod 0755 {} +
 install -m 644 "$REPO_ROOT/overlays/payloads/"* "$PAYLOAD/usr/share/czctl/payloads/"
 install -m 644 "$PUBKEY_FILE" "$PAYLOAD/usr/share/czctl/ota-pub.pem"
 ln -sfn czctl "$PAYLOAD/usr/share/flipctl"
@@ -278,9 +279,13 @@ rm -f /usr/bin/flipctl-sysmon /usr/bin/flipctl-recorder /usr/bin/flipctl-radio \
       /usr/bin/cz-boot-menu /usr/bin/flipper-boot-menu \
       /usr/local/bin/cz-wifiscan /usr/local/bin/cz-lanscan \
       /usr/local/bin/cz-pktsniff /usr/local/bin/cz-usbgadget \
-      /usr/share/czctl/apps/internet-radio.fap.sh \
-      /usr/share/czctl/apps/voice-recorder.fap.sh \
-      /usr/share/czctl/apps/disk-benchmark.fap.sh
+      /usr/share/czctl/apps/*.fap.sh
+if [[ -f /home/kali/Apps/boot-stock-os.fap.sh ]]; then
+    mkdir -p /home/kali/Apps/System
+    mv -f /home/kali/Apps/boot-stock-os.fap.sh /home/kali/Apps/System/boot-stock-os.fap.sh
+    sed -i '/^# folder = /d' /home/kali/Apps/System/boot-stock-os.fap.sh 2>/dev/null || true
+    chown -R 1000:1000 /home/kali/Apps/System 2>/dev/null || true
+fi
 
 ln -sfn /etc/systemd/system/czctl.service /etc/systemd/system/flipctl.service
 [[ -f /etc/systemd/system/cz-stealth.service ]] && \

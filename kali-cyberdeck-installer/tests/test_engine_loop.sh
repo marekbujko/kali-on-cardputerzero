@@ -186,7 +186,7 @@ grep -q "PARTUUID=${P3_PUUID}" "$WORK/mnt_p3/etc/fstab" || { echo "FAIL: Kali fs
 grep -q "/boot/firmware/kali/kernel8.img" "$WORK/mnt_p3/etc/kernel/postinst.d/zz-cz-firmware-sync" || { echo "FAIL: kernel sync hook not isolated to kali/"; exit 1; }
 grep -q "/boot/firmware/kali/initramfs8" "$WORK/mnt_p3/etc/initramfs/post-update.d/zz-cz-firmware-sync" || { echo "FAIL: initramfs sync hook not isolated to kali/"; exit 1; }
 [[ -x "$WORK/mnt_p3/usr/local/bin/cz-boot-stock" ]] || { echo "FAIL: cz-boot-stock missing"; exit 1; }
-[[ -x "$WORK/mnt_p3/home/kali/Apps/boot-stock-os.fap.sh" ]] || { echo "FAIL: czctl boot-stock-os.fap.sh missing"; exit 1; }
+[[ -x "$WORK/mnt_p3/home/kali/Apps/System/boot-stock-os.fap.sh" ]] || { echo "FAIL: czctl System/boot-stock-os.fap.sh missing"; exit 1; }
 [[ -f "$WORK/mnt_p3/usr/share/APPLaunch/applications/kali-boot-stock.desktop" ]] || { echo "FAIL: APPLaunch desktop switcher missing"; exit 1; }
 
 umount "$WORK/mnt_p1" "$WORK/mnt_p2" "$WORK/mnt_p3"

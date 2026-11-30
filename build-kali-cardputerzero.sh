@@ -1225,9 +1225,11 @@ CHROOT
     ln -sfn cz-term "$MNT_ROOT/usr/bin/cz-flipper-term"
 
     # Install Wayland .fap.sh bundles, :8899 Web KVM assets, payloads & /usr/share/flipctl symlink
-    rm -rf "$MNT_ROOT/usr/share/czctl/assets/remote" "$MNT_ROOT/usr/share/flipctl"
+    rm -rf "$MNT_ROOT/usr/share/czctl/assets/remote" "$MNT_ROOT/usr/share/czctl/apps" "$MNT_ROOT/usr/share/flipctl"
+    install -d -m 755 "$MNT_ROOT/usr/share/czctl/apps"
     cp -a "$PREBUILT_SHELL_DIR/share/czctl/assets/remote" "$MNT_ROOT/usr/share/czctl/assets/remote"
-    install -m 755 "$SCRIPT_DIR/overlays/apps/"*.fap.sh "$MNT_ROOT/usr/share/czctl/apps/"
+    cp -a "$SCRIPT_DIR/overlays/apps/." "$MNT_ROOT/usr/share/czctl/apps/"
+    find "$MNT_ROOT/usr/share/czctl/apps" -type f -name '*.fap.sh' -exec chmod 0755 {} +
     install -m 644 "$SCRIPT_DIR/overlays/payloads/"* "$MNT_ROOT/usr/share/czctl/payloads/"
     install -m 644 "$SCRIPT_DIR/overlays/ota/ota-pub.pem" "$MNT_ROOT/usr/share/czctl/ota-pub.pem"
     install -d -m 755 "$MNT_ROOT/usr/share/czctl/ota-tools"
@@ -2146,8 +2148,9 @@ CHROOT
         vcheck "[[ -z '$bad_lse' ]]" "Unguarded ARMv8.1+ LSE atomic instruction in /usr/bin/$sb"
     done
     vcheck "[[ -L '$MNT_ROOT/usr/bin/flipctl' && -L '$MNT_ROOT/usr/bin/cz-flipper-term' && -L '$MNT_ROOT/usr/share/flipctl' ]]" "Missing compatibility symlinks for czctl/cz-term"
-    for fap in bt-arsenal.fap.sh bt-hid-remote.fap.sh ir-arsenal.fap.sh lan-scan.fap.sh \
-               net-matrix.fap.sh pkt-sniff.fap.sh sysmon.fap.sh usb-arsenal.fap.sh wifi-recon.fap.sh; do
+    for fap in Network/lan-scan.fap.sh Network/net-matrix.fap.sh Network/pkt-sniff.fap.sh \
+               System/sysmon.fap.sh USB/bt-hid-remote.fap.sh USB/usb-arsenal.fap.sh \
+               Wireless/bt-arsenal.fap.sh Wireless/ir-arsenal.fap.sh Wireless/wifi-recon.fap.sh; do
         vcheck "[[ -x '$MNT_ROOT/usr/share/czctl/apps/$fap' ]]" "Missing Wayland app bundle: /usr/share/czctl/apps/$fap"
     done
     for asset in page.html apps.html compare.html login.html remote.js; do

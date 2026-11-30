@@ -119,7 +119,10 @@ cp -a "$SHELL_SRC/crates/flipper-ui/src/remote" "$PREBUILT_DIR/share/czctl/asset
 rm -f "$PREBUILT_DIR/share/czctl/assets/remote/mod.rs"
 
 if [[ -d "$REPO_ROOT/overlays/apps" ]]; then
-    install -m 755 "$REPO_ROOT/overlays/apps/"*.fap.sh "$PREBUILT_DIR/share/czctl/apps/"
+    rm -rf "$PREBUILT_DIR/share/czctl/apps"
+    mkdir -p "$PREBUILT_DIR/share/czctl/apps"
+    cp -a "$REPO_ROOT/overlays/apps/." "$PREBUILT_DIR/share/czctl/apps/"
+    find "$PREBUILT_DIR/share/czctl/apps" -type f -name '*.fap.sh' -exec chmod 0755 {} +
 fi
 if [[ -d "$REPO_ROOT/overlays/payloads" ]]; then
     for f in "$REPO_ROOT/overlays/payloads/"*; do

@@ -99,7 +99,8 @@ cp "$REPO_ROOT/scripts/gen-kali-splash.py" \
 
 cp -a "$PREBUILT_DIR/bin/"* "$TMP_BUNDLE/usr/bin/"
 cp -a "$PREBUILT_DIR/share/czctl/assets/remote" "$TMP_BUNDLE/usr/share/czctl/assets/remote"
-cp -a "$REPO_ROOT/overlays/apps/"*.fap.sh "$TMP_BUNDLE/usr/share/czctl/apps/"
+cp -a "$REPO_ROOT/overlays/apps/." "$TMP_BUNDLE/usr/share/czctl/apps/"
+find "$TMP_BUNDLE/usr/share/czctl/apps" -type f -name '*.fap.sh' -exec chmod 0755 {} +
 cp -a "$REPO_ROOT/overlays/payloads/"* "$TMP_BUNDLE/usr/share/czctl/payloads/"
 cp -a "$REPO_ROOT/overlays/ota/ota-pub.pem" "$TMP_BUNDLE/usr/share/czctl/ota-pub.pem"
 mkdir -p "$TMP_BUNDLE/usr/share/czctl/ota-tools" "$TMP_BUNDLE/etc"
@@ -283,10 +284,17 @@ rm -f /usr/bin/flipctl-sysmon /usr/bin/flipctl-recorder /usr/bin/flipctl-radio \
       /etc/initramfs-tools/scripts/local-top/flipper-boot-menu
 
 # 5. Install /usr/share/czctl (+ /usr/share/flipctl symlink), umtprd.conf, systemd & udev rules
-rm -rf /usr/share/flipctl /usr/share/czctl/assets/remote /usr/share/czctl/apps/*.fap.sh
+rm -rf /usr/share/flipctl /usr/share/czctl/assets/remote /usr/share/czctl/apps
 install -d -m 755 /usr/share/czctl/assets /usr/share/czctl/apps /usr/share/czctl/payloads /usr/share/czctl/ota-tools /etc/umtprd
 cp -a usr/share/czctl/assets/remote /usr/share/czctl/assets/remote
-install -m 755 usr/share/czctl/apps/* /usr/share/czctl/apps/
+cp -a usr/share/czctl/apps/. /usr/share/czctl/apps/
+find /usr/share/czctl/apps -type f -name '*.fap.sh' -exec chmod 0755 {} +
+if [[ -f /home/kali/Apps/boot-stock-os.fap.sh ]]; then
+    mkdir -p /home/kali/Apps/System
+    mv -f /home/kali/Apps/boot-stock-os.fap.sh /home/kali/Apps/System/boot-stock-os.fap.sh
+    sed -i '/^# folder = /d' /home/kali/Apps/System/boot-stock-os.fap.sh 2>/dev/null || true
+    chown -R kali:kali /home/kali/Apps/System 2>/dev/null || true
+fi
 install -m 644 usr/share/czctl/payloads/* /usr/share/czctl/payloads/
 install -m 644 usr/share/czctl/ota-pub.pem /usr/share/czctl/ota-pub.pem
 install -m 755 usr/share/czctl/ota-tools/* /usr/share/czctl/ota-tools/
