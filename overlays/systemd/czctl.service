@@ -9,13 +9,13 @@ Type=simple
 User=kali
 Group=kali
 SupplementaryGroups=sudo input video render dialout i2c spi plugdev gpio netdev bluetooth wireshark kismet
+AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN
 
 Environment=HOME=/home/kali
 Environment=USER=kali
 Environment=LOGNAME=kali
 Environment=XDG_RUNTIME_DIR=/run/user/1000
 Environment=LV_LINUX_FBDEV_DEVICE=/dev/fb_lcd
-Environment=FLIPPER_BLS_MIN_KERNEL=6.1
 Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games
 UnsetEnvironment=DISPLAY WAYLAND_DISPLAY XAUTHORITY
 

@@ -52,8 +52,7 @@ ARCHIVE_NAME="kali-cz-ota-${OTA_VERSION}-arm64.tar.xz"
 OTA_DOWNLOAD_URL="${OTA_DOWNLOAD_URL:-https://github.com/${OTA_REPO}/releases/download/${OTA_VERSION}/${ARCHIVE_NAME}}"
 
 need_build="$REBUILD"
-for sb in czctl kali-usb-deck flipctl-sysmon cz-term \
-          flipctl-recorder flipctl-radio flipctl-disk-bench flipctl-bt-hid; do
+for sb in czctl kali-usb-deck cz-term; do
     [[ -x "$PREBUILT_DIR/bin/$sb" ]] || need_build=1
 done
 if (( need_build )); then
@@ -116,10 +115,6 @@ cp "$REPO_ROOT/src/Makefile" \
    "$REPO_ROOT/src/cz-sysmon.c" \
    "$REPO_ROOT/src/cz-term.c" \
    "$REPO_ROOT/src/cz-term80.c" \
-   "$REPO_ROOT/src/cz-wifiscan.c" \
-   "$REPO_ROOT/src/cz-lanscan.c" \
-   "$REPO_ROOT/src/cz-pktsniff.c" \
-   "$REPO_ROOT/src/cz-usbgadget.c" \
    "$CSRC/"
 
 make -C "$CSRC" CC="$CC_ARM" DESTDIR="$PAYLOAD" install >/dev/null
@@ -127,15 +122,10 @@ make -C "$CSRC" CC="$CC_ARM" DESTDIR="$PAYLOAD" install >/dev/null
     "$PAYLOAD/usr/lib/cz-kali/libcz_fb_lcd.so" \
     "$PAYLOAD/usr/local/bin/cz-sysmon" \
     "$PAYLOAD/usr/local/bin/cz-term" \
-    "$PAYLOAD/usr/local/bin/cz-term80" \
-    "$PAYLOAD/usr/local/bin/cz-wifiscan" \
-    "$PAYLOAD/usr/local/bin/cz-lanscan" \
-    "$PAYLOAD/usr/local/bin/cz-pktsniff" \
-    "$PAYLOAD/usr/local/bin/cz-usbgadget"
+    "$PAYLOAD/usr/local/bin/cz-term80"
 
 echo "[2/4] Staging Cortex-A53 binaries, apps, scripts & configs ..."
-for sb in czctl kali-usb-deck flipctl-sysmon cz-term \
-          flipctl-recorder flipctl-radio flipctl-disk-bench flipctl-bt-hid; do
+for sb in czctl kali-usb-deck cz-term; do
     install -m 755 "$PREBUILT_DIR/bin/$sb" "$PAYLOAD/usr/bin/$sb"
 done
 ln -sfn czctl "$PAYLOAD/usr/bin/flipctl"
@@ -282,6 +272,16 @@ WRAPEOF
     fi
 fi
 
+# Remove retired standalone app binaries, superseded C tools, and unused Btrfs helpers from pre-slimming installs
+rm -f /usr/bin/flipctl-sysmon /usr/bin/flipctl-recorder /usr/bin/flipctl-radio \
+      /usr/bin/flipctl-disk-bench /usr/bin/flipctl-bt-hid \
+      /usr/bin/cz-boot-menu /usr/bin/flipper-boot-menu \
+      /usr/local/bin/cz-wifiscan /usr/local/bin/cz-lanscan \
+      /usr/local/bin/cz-pktsniff /usr/local/bin/cz-usbgadget \
+      /usr/share/czctl/apps/internet-radio.fap.sh \
+      /usr/share/czctl/apps/voice-recorder.fap.sh \
+      /usr/share/czctl/apps/disk-benchmark.fap.sh
+
 ln -sfn /etc/systemd/system/czctl.service /etc/systemd/system/flipctl.service
 [[ -f /etc/systemd/system/cz-stealth.service ]] && \
     ln -sfn /etc/systemd/system/cz-stealth.service /etc/systemd/system/multi-user.target.wants/cz-stealth.service
@@ -361,8 +361,32 @@ ipv4.dhcp-send-hostname=0
 ipv6.dhcp-send-hostname=0
 EOF
 
+mkdir -p "$PAYLOAD/etc/chromium.d"
+cat > "$PAYLOAD/etc/chromium.d/zz-cz-lowram" <<'EOF'
+# Tune Chromium for CardputerZero 512 MB LPDDR2 RAM (zz- runs last after default-flags & extensions)
+export CHROMIUM_FLAGS="--no-default-browser-check --no-first-run --disable-pings --media-router=0 --no-proxy-server --no-sandbox --no-zygote --in-process-gpu --disable-gpu --disable-gpu-compositing --disable-software-rasterizer --disable-webgl --disable-webgl2 --disable-3d-apis --disable-accelerated-2d-canvas --disable-accelerated-video-decode --renderer-process-limit=1 --disable-site-isolation-trials --disable-extensions --disable-component-extensions-with-background-pages --disable-background-networking --disable-sync --disable-translate --disable-dev-shm-usage --mute-audio --autoplay-policy=user-gesture-required --disk-cache-size=1 --media-cache-size=1 --aggressive-cache-discard --skia-resource-cache-limit-mb=8 --skia-font-cache-limit-mb=2 --num-raster-threads=1 --blink-settings=imageAnimationPolicy=2 --disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,BackForwardCache,Prerender2,SitePerProcess,IsolateOrigins,SpareRendererForSitePerProcess,AudioServiceOutOfProcess,PaintHolding --js-flags=--max-old-space-size=32,--optimize-for-size"
+
+case " $* " in
+  *" --headless "*|*" --headless="*)
+    if [ -x /usr/lib/chromium/chromium-headless-shell ]; then
+      _cz_n=$#
+      while [ $_cz_n -gt 0 ]; do
+        case "$1" in
+          --use-angle=*|--enable-gpu*|--ozone-override-screen-size=*) ;;
+          *) set -- "$@" "$1" ;;
+        esac
+        shift
+        _cz_n=$((_cz_n - 1))
+      done
+      exec /usr/lib/chromium/chromium-headless-shell $CHROMIUM_FLAGS "$@"
+    fi
+    ;;
+esac
+EOF
+
 cat > "$PAYLOAD/etc/sysctl.d/50-cz-network.conf" <<'EOF'
-# Standard Debian/Kali sysctl defaults (unprivileged ping, fq_codel, fs link guards)
+# Standard Debian/Kali sysctl defaults (unprivileged ping, dmesg, fq_codel, fs link guards)
+-kernel.dmesg_restrict = 0
 -net.ipv4.ping_group_range = 0 2147483647
 -net.core.default_qdisc = fq_codel
 net.ipv4.conf.default.rp_filter = 2

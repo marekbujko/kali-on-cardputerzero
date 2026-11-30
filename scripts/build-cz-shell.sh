@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # build-cz-shell.sh — Build & stage Cortex-A53 ARM64 `czctl` (with `flipctl` symlink),
-# `cz-boot-menu`, `kali-usb-deck`, in-tree Wayland apps (`Voice Recorder`, `Internet Radio`,
-# `Disk Benchmark`, `BT/USB HID Pad`, `System Monitor`), and `cz-term` (`cz-flipper-term`)
+# unified `kali-usb-deck` (9 built-in Wayland apps), and `cz-term` (`cz-flipper-term`)
 # for M5Stack CardputerZero (Kali Dark 320x170 RGB565 + :8899 Web KVM).
 #
 # Enforces `-C target-cpu=cortex-a53` (ARMv8.0-A) and `-march=armv8-a+crc` plus an
@@ -14,7 +13,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 SHELL_SRC="$REPO_ROOT/shell"
 PREBUILT_DIR="${PREBUILT_SHELL_DIR:-$REPO_ROOT/work/prebuilt-shell}"
-APPS_TARGET_DIR="$SHELL_SRC/target/cz-apps"
 
 HOST_ARCH="$(uname -m)"
 CARGO_TARGET_ARGS=()
@@ -34,16 +32,10 @@ if [[ "$HOST_ARCH" != "aarch64" ]]; then
     export CXX_aarch64_unknown_linux_gnu="aarch64-linux-gnu-g++"
 fi
 
-ROOT_FS="${ROOT_FS:-ext4}"
-WITH_BOOT_MENU=0
-[[ "$ROOT_FS" == "btrfs" || "${1:-}" == "--with-boot-menu" ]] && WITH_BOOT_MENU=1
-
-echo "[1/5] Checking token & panel-dimension guardrails (shell/ci/no-raw-colours.sh) ..."
+echo "[1/4] Checking token & panel-dimension guardrails (shell/ci/no-raw-colours.sh) ..."
 sh "$SHELL_SRC/ci/no-raw-colours.sh"
 
-echo "[2/5] Compiling czctl, kali-usb-deck & sysmon-app for Cortex-A53 ..."
-BOOT_MENU_PKGS=()
-(( WITH_BOOT_MENU )) && BOOT_MENU_PKGS=(-p flipper-boot-menu)
+echo "[2/4] Compiling czctl, kali-usb-deck & cz-term for Cortex-A53 ..."
 (
     cd "$SHELL_SRC"
     CARGO_PROFILE_RELEASE_DEBUG=0 \
@@ -52,35 +44,8 @@ BOOT_MENU_PKGS=()
     RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=cortex-a53" \
         cargo build --release "${CARGO_TARGET_ARGS[@]}" \
             -p flipctl --features flipctl/device,flipctl/slint,flipctl/remote,flipctl/wayland \
-            "${BOOT_MENU_PKGS[@]}" \
-            -p kali-usb-deck \
-            -p sysmon-app
+            -p kali-usb-deck
 )
-
-REBUILD_APPS=0
-[[ "${1:-}" == "--rebuild-apps" ]] && REBUILD_APPS=1
-
-echo "[3/5] Compiling Cortex-A53 Wayland apps (recorder, radio, disk-benchmark, usb-keyboard-touchpad) & cz-term ..."
-mkdir -p "$APPS_TARGET_DIR/$RELEASE_SUBDIR"
-for spec in \
-    "recorder:recorder-app:flipctl-recorder" \
-    "radio:radio-app:flipctl-radio" \
-    "disk-benchmark:disk-benchmark-app:flipctl-disk-bench" \
-    "usb-keyboard-touchpad:usb-keyboard-touchpad-app:flipctl-bt-hid"
-do
-    IFS=':' read -r app_dir out_bin staged_bin <<< "$spec"
-    if [[ "$REBUILD_APPS" -eq 0 && ! -x "$APPS_TARGET_DIR/$RELEASE_SUBDIR/$out_bin" && -x "$PREBUILT_DIR/bin/$staged_bin" ]]; then
-        cp -a "$PREBUILT_DIR/bin/$staged_bin" "$APPS_TARGET_DIR/$RELEASE_SUBDIR/$out_bin"
-        continue
-    fi
-    CARGO_PROFILE_RELEASE_DEBUG=0 \
-    CFLAGS="${CFLAGS:-} -march=armv8-a+crc" \
-    CXXFLAGS="${CXXFLAGS:-} -march=armv8-a+crc" \
-    RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=cortex-a53" \
-        cargo build --release "${CARGO_TARGET_ARGS[@]}" \
-            --manifest-path "$SHELL_SRC/apps/$app_dir/Cargo.toml" \
-            --target-dir "$APPS_TARGET_DIR"
-done
 
 mkdir -p "$SHELL_SRC/target/$RELEASE_SUBDIR"
 "$CC_ARM" -O2 -Wall -Wextra -march=armv8-a+crc \
@@ -92,14 +57,8 @@ mkdir -p "$SHELL_SRC/target/$RELEASE_SUBDIR"
 BIN_MAP=(
     "$SHELL_SRC/target/$RELEASE_SUBDIR/flipctl:czctl"
     "$SHELL_SRC/target/$RELEASE_SUBDIR/kali-usb-deck:kali-usb-deck"
-    "$SHELL_SRC/target/$RELEASE_SUBDIR/sysmon-app:flipctl-sysmon"
     "$SHELL_SRC/target/$RELEASE_SUBDIR/cz-term:cz-term"
-    "$APPS_TARGET_DIR/$RELEASE_SUBDIR/recorder-app:flipctl-recorder"
-    "$APPS_TARGET_DIR/$RELEASE_SUBDIR/radio-app:flipctl-radio"
-    "$APPS_TARGET_DIR/$RELEASE_SUBDIR/disk-benchmark-app:flipctl-disk-bench"
-    "$APPS_TARGET_DIR/$RELEASE_SUBDIR/usb-keyboard-touchpad-app:flipctl-bt-hid"
 )
-(( WITH_BOOT_MENU )) && BIN_MAP+=("$SHELL_SRC/target/$RELEASE_SUBDIR/flipper-boot-menu:cz-boot-menu")
 
 for pair in "${BIN_MAP[@]}"; do
     BIN="${pair%%:*}"
@@ -109,7 +68,7 @@ for pair in "${BIN_MAP[@]}"; do
     fi
 done
 
-echo "[4/5] Auditing all 9 binaries for unguarded ARMv8.1+ LSE atomic instructions ..."
+echo "[3/4] Auditing all 3 binaries for unguarded ARMv8.1+ LSE atomic instructions ..."
 if command -v "$OBJDUMP_ARM" >/dev/null 2>&1; then
     for pair in "${BIN_MAP[@]}"; do
         BIN="${pair%%:*}"
@@ -135,7 +94,7 @@ else
     exit 1
 fi
 
-echo "[5/5] Staging prebuilt Cortex-A53 binaries & assets into $PREBUILT_DIR ..."
+echo "[4/4] Staging prebuilt Cortex-A53 binaries & assets into $PREBUILT_DIR ..."
 rm -rf "$PREBUILT_DIR"
 install -d -m 755 "$PREBUILT_DIR/bin" \
                   "$PREBUILT_DIR/share/czctl/assets" \
@@ -154,7 +113,6 @@ done
 # Compatibility symlinks for existing .fap.sh bundles and AppRun scripts
 ln -sfn czctl "$PREBUILT_DIR/bin/flipctl"
 ln -sfn cz-term "$PREBUILT_DIR/bin/cz-flipper-term"
-(( WITH_BOOT_MENU )) && ln -sfn cz-boot-menu "$PREBUILT_DIR/bin/flipper-boot-menu"
 ln -sfn czctl "$PREBUILT_DIR/share/flipctl"
 
 cp -a "$SHELL_SRC/crates/flipper-ui/src/remote" "$PREBUILT_DIR/share/czctl/assets/remote"

@@ -2,13 +2,11 @@
 # deploy-live.sh — Unified live SSH deployer for Kali Cyberdeck Edition on M5Stack CardputerZero
 #
 # Builds & deploys in one idempotent SSH session:
-#   1. Cortex-A53 ARM64 `czctl` shell (with `flipctl` symlink), `cz-boot-menu`,
-#      `kali-usb-deck`, in-tree Wayland apps (`Voice Recorder`, `Internet Radio`,
-#      `Disk Benchmark`, `BT/USB HID Pad`, `System Monitor`), and `cz-term` (`cz-flipper-term`)
-#   2. 12 Wayland `.fap.sh` bundles, `:8899` Web KVM assets, `.duck` & `.ir` payloads, `umtprd.conf`
-#   3. Native `320x170` C framebuffer utilities (`cz-wifiscan`, `cz-sysmon`, `cz-term80`,
-#      `cz-lanscan`, `cz-pktsniff`, `cz-usbgadget`, `libcz_fb_lcd.so`), Kali boot splash,
-#      and stock on-demand M5 `APPLaunch` (`0.6.111+` + `Kali Cyberdeck` return card)
+#   1. Cortex-A53 ARM64 `czctl` shell (with `flipctl` symlink), unified `kali-usb-deck`,
+#      and `cz-term` (`cz-flipper-term`)
+#   2. 9 Wayland `.fap.sh` bundles, `:8899` Web KVM assets, `.duck` & `.ir` payloads, `umtprd.conf`
+#   3. Native `320x170` C framebuffer utilities (`cz-sysmon`, `cz-term80`, `libcz_fb_lcd.so`),
+#      Kali boot splash, and stock on-demand M5 `APPLaunch` (`0.6.111+` + `Kali Cyberdeck` return card)
 #   4. Composite USB-C OTG Arsenal (`cz-usb-gadget`, `cz-flipper-gadget`, `cz-badusb`) & `cz-ui-mode`
 #   5. IMX219 camera `/opt/rpi-libcamera` `0.7.2` SONAME alignment & `/usr/bin/camera_app` fix
 #
@@ -53,8 +51,7 @@ if [[ -z "$TARGET" ]]; then
 fi
 
 need_build="$REBUILD"
-for sb in czctl kali-usb-deck flipctl-sysmon cz-term \
-          flipctl-recorder flipctl-radio flipctl-disk-bench flipctl-bt-hid; do
+for sb in czctl kali-usb-deck cz-term; do
     [[ -x "$PREBUILT_DIR/bin/$sb" ]] || need_build=1
 done
 if [[ "$need_build" -eq 1 ]]; then
@@ -79,18 +76,11 @@ trap 'rm -rf "$TMP_BUNDLE"' EXIT
 mkdir -p "$TMP_BUNDLE/c-src" \
          "$TMP_BUNDLE/usr/bin" \
          "$TMP_BUNDLE/usr/local/bin" \
-         "$TMP_BUNDLE/usr/local/sbin" \
-         "$TMP_BUNDLE/usr/lib" \
          "$TMP_BUNDLE/usr/share/czctl/assets" \
          "$TMP_BUNDLE/usr/share/czctl/apps" \
          "$TMP_BUNDLE/usr/share/czctl/payloads" \
          "$TMP_BUNDLE/etc/umtprd" \
-         "$TMP_BUNDLE/etc/apt/apt.conf.d" \
-         "$TMP_BUNDLE/etc/kernel/install.d" \
-         "$TMP_BUNDLE/etc/initramfs-tools/hooks" \
-         "$TMP_BUNDLE/etc/initramfs-tools/scripts/local-top" \
          "$TMP_BUNDLE/etc/systemd/system" \
-         "$TMP_BUNDLE/usr/lib/systemd/system" \
          "$TMP_BUNDLE/etc/udev/rules.d" \
          "$TMP_BUNDLE/camera-debs"
 
@@ -101,10 +91,6 @@ cp "$REPO_ROOT/src/Makefile" \
    "$REPO_ROOT/src/cz-sysmon.c" \
    "$REPO_ROOT/src/cz-term.c" \
    "$REPO_ROOT/src/cz-term80.c" \
-   "$REPO_ROOT/src/cz-wifiscan.c" \
-   "$REPO_ROOT/src/cz-lanscan.c" \
-   "$REPO_ROOT/src/cz-pktsniff.c" \
-   "$REPO_ROOT/src/cz-usbgadget.c" \
    "$TMP_BUNDLE/c-src/"
 
 cp "$REPO_ROOT/scripts/gen-kali-splash.py" \
@@ -143,14 +129,6 @@ cp -a "$REPO_ROOT/overlays/systemd/czctl.service" "$TMP_BUNDLE/etc/systemd/syste
 cp -a "$REPO_ROOT/overlays/systemd/cz-stealth.service" "$TMP_BUNDLE/etc/systemd/system/cz-stealth.service"
 cp -a "$REPO_ROOT/overlays/systemd/cz-ui-ensure.service" "$TMP_BUNDLE/etc/systemd/system/cz-ui-ensure.service"
 cp -a "$REPO_ROOT/overlays/systemd/72-seat-cardputer-czctl.rules" "$TMP_BUNDLE/etc/udev/rules.d/72-seat-cardputer-czctl.rules"
-cp -a "$REPO_ROOT/overlays/initramfs/hook-flipper-boot-menu" "$TMP_BUNDLE/etc/initramfs-tools/hooks/flipper-boot-menu"
-cp -a "$REPO_ROOT/overlays/initramfs/local-top-flipper-boot-menu" "$TMP_BUNDLE/etc/initramfs-tools/scripts/local-top/flipper-boot-menu"
-
-cp -a "$REPO_ROOT/overlays/btrfs-tools/scripts/"* "$TMP_BUNDLE/usr/local/sbin/"
-cp -a "$REPO_ROOT/overlays/btrfs-tools/libs/"* "$TMP_BUNDLE/usr/lib/"
-cp -a "$REPO_ROOT/overlays/btrfs-tools/hooks/"* "$TMP_BUNDLE/etc/kernel/install.d/"
-cp -a "$REPO_ROOT/overlays/btrfs-tools/systemd/"* "$TMP_BUNDLE/usr/lib/systemd/system/"
-cp -a "$REPO_ROOT/overlays/btrfs-tools/apt/80-flipper-apt-backup" "$TMP_BUNDLE/etc/apt/apt.conf.d/80-flipper-apt-backup"
 
 mkdir -p "$TMP_BUNDLE/camera-debs/runtime"
 cp -a "$CAM_CACHE_DIR/"*.deb "$TMP_BUNDLE/camera-debs/runtime/"
@@ -240,12 +218,13 @@ if [[ "$SKIP_APT" -eq 0 ]]; then
     command -v umtprd >/dev/null 2>&1 || missing_pkgs+=(umtp-responder)
     command -v mkfs.vfat >/dev/null 2>&1 || missing_pkgs+=(dosfstools)
     command -v fusermount3 >/dev/null 2>&1 || missing_pkgs+=(fuse3)
-    if [[ "\$(findmnt -no FSTYPE / 2>/dev/null || true)" == "btrfs" ]]; then
-        command -v btrfs >/dev/null 2>&1 || missing_pkgs+=(btrfs-progs)
-    fi
+    command -v usbip >/dev/null 2>&1 || missing_pkgs+=(usbip)
     for pkg in python3-requests python3-scapy kali-tweaks; do
         dpkg -s "\$pkg" >/dev/null 2>&1 || missing_pkgs+=("\$pkg")
     done
+    if dpkg -s chromium >/dev/null 2>&1 && ! dpkg -s chromium-headless-shell >/dev/null 2>&1; then
+        missing_pkgs+=(chromium-headless-shell)
+    fi
     if [[ \${#missing_pkgs[@]} -gt 0 ]]; then
         echo "[*] Installing missing packages (\${missing_pkgs[*]}) via APT ..."
         if DEBIAN_FRONTEND=noninteractive apt-get update -qq 2>/dev/null; then
@@ -266,13 +245,9 @@ pkill -x czctl 2>/dev/null || true
 pkill -x flipctl 2>/dev/null || true
 
 # 4. Build & install C framebuffer utilities + libcz_fb_lcd.so + helper scripts + Cortex-A53 binaries
-TARGET_FSTYPE="\$(findmnt -no FSTYPE / 2>/dev/null || echo ext4)"
 make -C c-src install
 for f in usr/bin/*; do
     base="\$(basename "\$f")"
-    if [[ "\$TARGET_FSTYPE" != "btrfs" && ( "\$base" == "cz-boot-menu" || "\$base" == "flipper-boot-menu" ) ]]; then
-        continue
-    fi
     if [[ -L "\$f" ]]; then
         cp -d --remove-destination "\$f" "/usr/bin/\$base"
     else
@@ -283,42 +258,32 @@ ln -sfn czctl /usr/bin/flipctl
 ln -sfn cz-term /usr/bin/cz-flipper-term
 
 install -m 755 usr/local/bin/* /usr/local/bin/
-if [[ "\$TARGET_FSTYPE" == "btrfs" ]]; then
-    [[ -x /usr/bin/cz-boot-menu ]] && ln -sfn cz-boot-menu /usr/bin/flipper-boot-menu
-    install -m 755 usr/local/sbin/* /usr/local/sbin/
-    for lf in usr/lib/*; do
-        [[ -f "\$lf" ]] && install -m 644 "\$lf" "/usr/lib/\$(basename "\$lf")"
-    done
-    install -d -m 755 /etc/kernel/install.d /etc/apt/apt.conf.d /usr/lib/systemd/system \
-                      /etc/initramfs-tools/hooks /etc/initramfs-tools/scripts/local-top
-    install -m 755 etc/kernel/install.d/* /etc/kernel/install.d/
-    install -m 644 etc/apt/apt.conf.d/80-flipper-apt-backup /etc/apt/apt.conf.d/80-flipper-apt-backup
-    install -m 644 usr/lib/systemd/system/* /usr/lib/systemd/system/
-    install -m 755 etc/initramfs-tools/hooks/flipper-boot-menu /etc/initramfs-tools/hooks/flipper-boot-menu
-    install -m 755 etc/initramfs-tools/scripts/local-top/flipper-boot-menu /etc/initramfs-tools/scripts/local-top/flipper-boot-menu
-else
-    # Keep ext4 systems clean of Btrfs boot-menu binaries, profile scripts & apt snapshot hooks
-    rm -f /usr/bin/cz-boot-menu /usr/bin/flipper-boot-menu \
-          /usr/local/sbin/add-dtbo /usr/local/sbin/apt-backup-profile /usr/local/sbin/boot-profile \
-          /usr/local/sbin/btrfs-maintenance /usr/local/sbin/btrfs-show-space /usr/local/sbin/check-profile \
-          /usr/local/sbin/create-profile /usr/local/sbin/create-snapshot /usr/local/sbin/create-swap \
-          /usr/local/sbin/delete-profile /usr/local/sbin/delete-snapshot /usr/local/sbin/flipmeta \
-          /usr/local/sbin/flipper-bless-boot /usr/local/sbin/list-profiles /usr/local/sbin/list-snapshots \
-          /usr/local/sbin/migrate-profile /usr/local/sbin/receive-snapshot /usr/local/sbin/rename-profile \
-          /usr/local/sbin/send-snapshot /usr/local/sbin/set-boot-order /usr/local/sbin/update-profile \
-          /usr/lib/flipper-accountdb.awk /usr/lib/flipper-bls.sh /usr/lib/flipper-blsname.sh \
-          /usr/lib/flipper-btrfs.sh /usr/lib/flipper-rootinfo.sh \
-          /etc/kernel/install.d/55-flipper-initrd.install \
-          /etc/kernel/install.d/90-loaderentry.install \
-          /etc/kernel/install.d/99-flipper-clean-staging.install \
-          /usr/lib/systemd/system/flipper-bless-boot.service \
-          /etc/apt/apt.conf.d/80-flipper-apt-backup \
-          /etc/initramfs-tools/hooks/flipper-boot-menu \
-          /etc/initramfs-tools/scripts/local-top/flipper-boot-menu
-fi
+
+# Remove retired standalone app binaries, superseded C tools & legacy Btrfs helpers
+rm -f /usr/bin/flipctl-sysmon /usr/bin/flipctl-recorder /usr/bin/flipctl-radio \
+      /usr/bin/flipctl-disk-bench /usr/bin/flipctl-bt-hid \
+      /usr/local/bin/cz-wifiscan /usr/local/bin/cz-lanscan \
+      /usr/local/bin/cz-pktsniff /usr/local/bin/cz-usbgadget \
+      /usr/bin/cz-boot-menu /usr/bin/flipper-boot-menu \
+      /usr/local/sbin/add-dtbo /usr/local/sbin/apt-backup-profile /usr/local/sbin/boot-profile \
+      /usr/local/sbin/btrfs-maintenance /usr/local/sbin/btrfs-show-space /usr/local/sbin/check-profile \
+      /usr/local/sbin/create-profile /usr/local/sbin/create-snapshot /usr/local/sbin/create-swap \
+      /usr/local/sbin/delete-profile /usr/local/sbin/delete-snapshot /usr/local/sbin/flipmeta \
+      /usr/local/sbin/flipper-bless-boot /usr/local/sbin/list-profiles /usr/local/sbin/list-snapshots \
+      /usr/local/sbin/migrate-profile /usr/local/sbin/receive-snapshot /usr/local/sbin/rename-profile \
+      /usr/local/sbin/send-snapshot /usr/local/sbin/set-boot-order /usr/local/sbin/update-profile \
+      /usr/lib/flipper-accountdb.awk /usr/lib/flipper-bls.sh /usr/lib/flipper-blsname.sh \
+      /usr/lib/flipper-btrfs.sh /usr/lib/flipper-rootinfo.sh \
+      /etc/kernel/install.d/55-flipper-initrd.install \
+      /etc/kernel/install.d/90-loaderentry.install \
+      /etc/kernel/install.d/99-flipper-clean-staging.install \
+      /usr/lib/systemd/system/flipper-bless-boot.service \
+      /etc/apt/apt.conf.d/80-flipper-apt-backup \
+      /etc/initramfs-tools/hooks/flipper-boot-menu \
+      /etc/initramfs-tools/scripts/local-top/flipper-boot-menu
 
 # 5. Install /usr/share/czctl (+ /usr/share/flipctl symlink), umtprd.conf, systemd & udev rules
-rm -rf /usr/share/flipctl /usr/share/czctl/assets/remote
+rm -rf /usr/share/flipctl /usr/share/czctl/assets/remote /usr/share/czctl/apps/*.fap.sh
 install -d -m 755 /usr/share/czctl/assets /usr/share/czctl/apps /usr/share/czctl/payloads /usr/share/czctl/ota-tools /etc/umtprd
 cp -a usr/share/czctl/assets/remote /usr/share/czctl/assets/remote
 install -m 755 usr/share/czctl/apps/* /usr/share/czctl/apps/
@@ -379,7 +344,9 @@ if id kali >/dev/null 2>&1; then
         /home/kali/payloads \
         /home/kali/ir \
         /home/kali/captures \
-        /home/kali/Recordings
+        /home/kali/Recordings \
+        /home/kali/Videos \
+        /home/kali/Pictures
     for p in /usr/share/czctl/payloads/*.duck; do
         [[ -f "\$p" ]] || continue
         dest="/home/kali/payloads/\$(basename "\$p")"
@@ -472,9 +439,32 @@ rm -f /etc/systemd/system/multi-user.target.wants/ModemManager.service \
       /etc/systemd/system/dbus-org.freedesktop.ModemManager1.service
 
 # Volatile bounded journald (eliminates background ext4 jbd2 / microSD writes)
-install -d -m 755 /etc/systemd/journald.conf.d /etc/NetworkManager/conf.d /etc/sysctl.d
+install -d -m 755 /etc/systemd/journald.conf.d /etc/NetworkManager/conf.d /etc/sysctl.d /etc/chromium.d
+rm -f /etc/chromium.d/50-cz-lowram /etc/chromium.d/99-cz-lowram
+cat > /etc/chromium.d/zz-cz-lowram <<'EOF'
+# Tune Chromium for CardputerZero 512 MB LPDDR2 RAM (zz- runs last after default-flags & extensions)
+export CHROMIUM_FLAGS="--no-default-browser-check --no-first-run --disable-pings --media-router=0 --no-proxy-server --no-sandbox --no-zygote --in-process-gpu --disable-gpu --disable-gpu-compositing --disable-software-rasterizer --disable-webgl --disable-webgl2 --disable-3d-apis --disable-accelerated-2d-canvas --disable-accelerated-video-decode --renderer-process-limit=1 --disable-site-isolation-trials --disable-extensions --disable-component-extensions-with-background-pages --disable-background-networking --disable-sync --disable-translate --disable-dev-shm-usage --mute-audio --autoplay-policy=user-gesture-required --disk-cache-size=1 --media-cache-size=1 --aggressive-cache-discard --skia-resource-cache-limit-mb=8 --skia-font-cache-limit-mb=2 --num-raster-threads=1 --blink-settings=imageAnimationPolicy=2 --disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,BackForwardCache,Prerender2,SitePerProcess,IsolateOrigins,SpareRendererForSitePerProcess,AudioServiceOutOfProcess,PaintHolding --js-flags=--max-old-space-size=32,--optimize-for-size"
+
+case " \$* " in
+  *" --headless "*|*" --headless="*)
+    if [ -x /usr/lib/chromium/chromium-headless-shell ]; then
+      _cz_n=\$#
+      while [ \$_cz_n -gt 0 ]; do
+        case "\$1" in
+          --use-angle=*|--enable-gpu*|--ozone-override-screen-size=*) ;;
+          *) set -- "\$@" "\$1" ;;
+        esac
+        shift
+        _cz_n=\$((_cz_n - 1))
+      done
+      exec /usr/lib/chromium/chromium-headless-shell \$CHROMIUM_FLAGS "\$@"
+    fi
+    ;;
+esac
+EOF
 cat > /etc/sysctl.d/50-cz-network.conf <<'EOF'
-# Standard Debian/Kali sysctl defaults (unprivileged ping, fq_codel, fs link guards)
+# Standard Debian/Kali sysctl defaults (unprivileged ping, dmesg, fq_codel, fs link guards)
+-kernel.dmesg_restrict = 0
 -net.ipv4.ping_group_range = 0 2147483647
 -net.core.default_qdisc = fq_codel
 net.ipv4.conf.default.rp_filter = 2

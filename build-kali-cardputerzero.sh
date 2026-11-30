@@ -11,12 +11,11 @@
 #   04. Populate rootfs, install CM0 bootloader + RPi 6.18.39 kernel + Wi-Fi/BT fw
 #   05. Compile all M5Stack CardputerZero kernel modules & DT overlays from source,
 #       install Kali tools + HDMI LXDE + native 320x170 Kali Cyberdeck Shell (czctl) +
-#       12 Wayland apps + composite USB-C OTG Arsenal + APPLaunch integration,
+#       9 Wayland apps + Flipper App Store + composite USB-C OTG Arsenal + APPLaunch integration,
 #       run automated verification, zerofree & compress.
 #
 # Usage:
-#   sudo ./build-kali-cardputerzero.sh                 # Run full pipeline (ROOT_FS=ext4 default)
-#   sudo ROOT_FS=btrfs ./build-kali-cardputerzero.sh   # Optional Btrfs multi-profile variant
+#   sudo ./build-kali-cardputerzero.sh                 # Run full pipeline (ext4)
 #   sudo ./build-kali-cardputerzero.sh verify          # Run verification suite
 #   sudo FLASH_DEV=/dev/sdX ./build-kali-cardputerzero.sh flash
 #   sudo DEPLOY_SSH_DEV=/dev/sdX ./build-kali-cardputerzero.sh deploy-ssh
@@ -30,7 +29,6 @@ WORK_DIR="${WORK_DIR:-$SCRIPT_DIR/work}"
 ROOTFS_STAGE_DIR="$WORK_DIR/rootfs"
 MNT_ROOT="$WORK_DIR/mnt_root"
 MNT_BOOT="$WORK_DIR/mnt_boot"
-MNT_TOP="$WORK_DIR/mnt_btrfs_top"
 PREBUILT_SHELL_DIR="${PREBUILT_SHELL_DIR:-$WORK_DIR/prebuilt-shell}"
 OUT_DIR="${OUT_DIR:-$SCRIPT_DIR/output}"
 
@@ -38,10 +36,6 @@ IMG_NAME="${IMG_NAME:-kali-cardputerzero-arm64.img}"
 OUT_IMG="$OUT_DIR/$IMG_NAME"
 IMG_SIZE="${IMG_SIZE:-7G}"
 BOOT_MB="${BOOT_MB:-512}"
-ROOT_FS="${ROOT_FS:-ext4}"
-BUILD_ID="${BUILD_ID:-1}"
-BTRFS_BUILD_OPTS="${BTRFS_BUILD_OPTS:-compress=zstd:3,noatime,ssd,space_cache=v2}"
-BTRFS_RUNTIME_OPTS="${BTRFS_RUNTIME_OPTS:-compress=zstd:3,noatime,ssd,space_cache=v2}"
 CZ_HOSTNAME="${CZ_HOSTNAME:-kali-cardputerzero}"
 WIFI_REGDOM="${WIFI_REGDOM:-US}"
 
@@ -168,7 +162,6 @@ run_chroot() {
         LANG=C.UTF-8 \
         TERM=dumb \
         KVER="$KVER" \
-        ROOT_FS="$ROOT_FS" \
         KERNEL_HOLD_PKGS="$KERNEL_HOLD_PKGS" \
         RPI_LIBCAMERA_DIR="$RPI_LIBCAMERA_DIR" \
         bash -e -s -- "$@"
@@ -191,7 +184,6 @@ unmount_tree() {
 unmount_image() {
     chroot_down
     unmount_tree "$MNT_ROOT"
-    unmount_tree "$MNT_TOP"
     unmount_tree "$MNT_BOOT"
     if [[ -f "$OUT_IMG" ]]; then
         while read -r lp; do
@@ -221,7 +213,6 @@ kernel_img_version() {
 # ─── Stage 00: Check Host Dependencies & Prebuild Cortex-A53 Shell ───────────
 stage_check() {
     (( CHECK_DONE )) && return 0
-    [[ "$ROOT_FS" == "btrfs" || "$ROOT_FS" == "ext4" ]] || err "ROOT_FS must be 'btrfs' or 'ext4' (got '$ROOT_FS')"
 
     if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != "root" ]]; then
         local sudo_home
@@ -231,11 +222,10 @@ stage_check() {
         fi
     fi
 
-    log "Checking host build tools (Host arch: $HOST_ARCH, ROOT_FS: $ROOT_FS)"
+    log "Checking host build tools (Host arch: $HOST_ARCH)"
     local req=(parted partprobe losetup mkfs.vfat mkfs.ext4 e2fsck resize2fs blkid
                rsync xz zstd ar tar dpkg-deb curl git sha256sum dtc strings python3
                objdump readelf cargo rustc pkg-config)
-    [[ "$ROOT_FS" == "btrfs" ]] && req+=(mkfs.btrfs btrfs chattr)
     local missing=()
     for c in "${req[@]}"; do command -v "$c" >/dev/null 2>&1 || missing+=("$c"); done
     if ! command -v mmdebstrap >/dev/null 2>&1 && ! command -v debootstrap >/dev/null 2>&1; then
@@ -251,27 +241,25 @@ stage_check() {
     if [[ ${#missing[@]} -ne 0 ]]; then
         err "Missing host tools: ${missing[*]}
 Install on Debian/Ubuntu/Kali with:
-  sudo apt update && sudo apt install -y parted dosfstools e2fsprogs btrfs-progs util-linux rsync xz-utils zstd binutils dpkg curl git ca-certificates device-tree-compiler python3 mmdebstrap debootstrap zerofree pkg-config libudev-dev libdrm-dev libgbm-dev libwayland-dev libxkbcommon-dev libfontconfig1-dev libpulse-dev libmp3lame-dev libogg-dev libvorbis-dev cargo rustc$( [[ "$HOST_ARCH" != "aarch64" ]] && printf ' qemu-user-static binfmt-support arch-test gcc-aarch64-linux-gnu g++-aarch64-linux-gnu binutils-aarch64-linux-gnu' )"
+  sudo apt update && sudo apt install -y parted dosfstools e2fsprogs util-linux rsync xz-utils zstd binutils dpkg curl git ca-certificates device-tree-compiler python3 mmdebstrap debootstrap zerofree pkg-config libudev-dev libdrm-dev libgbm-dev libwayland-dev libxkbcommon-dev libfontconfig1-dev cargo rustc$( [[ "$HOST_ARCH" != "aarch64" ]] && printf ' qemu-user-static binfmt-support arch-test gcc-aarch64-linux-gnu g++-aarch64-linux-gnu binutils-aarch64-linux-gnu' )"
     fi
 
     # Build Cortex-A53 czctl shell & Wayland apps as invoking user before entering root stages
     local need_shell=0
-    local req_shell_bins=(czctl kali-usb-deck flipctl-sysmon cz-term
-                          flipctl-recorder flipctl-radio flipctl-disk-bench flipctl-bt-hid)
-    [[ "$ROOT_FS" == "btrfs" ]] && req_shell_bins+=(cz-boot-menu)
+    local req_shell_bins=(czctl kali-usb-deck cz-term)
     [[ "${FORCE_SHELL_BUILD:-0}" == "1" ]] && need_shell=1
     for sb in "${req_shell_bins[@]}"; do
         [[ -x "$PREBUILT_SHELL_DIR/bin/$sb" ]] || need_shell=1
     done
     if (( need_shell )); then
-        log "Building Cortex-A53 czctl shell, Wayland apps & cz-term into $PREBUILT_SHELL_DIR"
+        log "Building Cortex-A53 czctl shell, kali-usb-deck & cz-term into $PREBUILT_SHELL_DIR"
         mkdir -p "$WORK_DIR"
         if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != "root" ]]; then
             chown "${SUDO_UID:-$SUDO_USER}:${SUDO_GID:-$SUDO_USER}" "$WORK_DIR" 2>/dev/null || true
-            sudo -u "$SUDO_USER" env PATH="$PATH" ROOT_FS="$ROOT_FS" PREBUILT_SHELL_DIR="$PREBUILT_SHELL_DIR" \
+            sudo -u "$SUDO_USER" env PATH="$PATH" PREBUILT_SHELL_DIR="$PREBUILT_SHELL_DIR" \
                 "$SCRIPT_DIR/scripts/build-cz-shell.sh"
         else
-            ROOT_FS="$ROOT_FS" PREBUILT_SHELL_DIR="$PREBUILT_SHELL_DIR" "$SCRIPT_DIR/scripts/build-cz-shell.sh"
+            PREBUILT_SHELL_DIR="$PREBUILT_SHELL_DIR" "$SCRIPT_DIR/scripts/build-cz-shell.sh"
         fi
     fi
 
@@ -344,18 +332,6 @@ EOF
 }
 
 # ─── Stage 02 & 03: Create, Partition, Format & Populate Image File ──────────
-mount_btrfs_layout() {
-    local root_part="$1" boot_part="$2"
-    mount -t btrfs -o "subvol=@Kali,$BTRFS_BUILD_OPTS" "$root_part" "$MNT_ROOT"
-    mkdir -p "$MNT_ROOT/boot" "$MNT_ROOT/home" "$MNT_ROOT/var/log" "$MNT_ROOT/var/cache" "$MNT_ROOT/var/swap"
-    mount -t btrfs -o "subvol=boot,$BTRFS_BUILD_OPTS"       "$root_part" "$MNT_ROOT/boot"
-    mount -t btrfs -o "subvol=@home,$BTRFS_BUILD_OPTS"      "$root_part" "$MNT_ROOT/home"
-    mount -t btrfs -o "subvol=@var-log,$BTRFS_BUILD_OPTS"   "$root_part" "$MNT_ROOT/var/log"
-    mount -t btrfs -o "subvol=@var-cache,$BTRFS_BUILD_OPTS" "$root_part" "$MNT_ROOT/var/cache"
-    mkdir -p "$MNT_ROOT/boot/firmware"
-    mount "$boot_part" "$MNT_BOOT"
-}
-
 stage_image() {
     if [[ -f "$OUT_IMG" && -f "$OUT_IMG.populated" ]]; then
         ok "Disk image $OUT_IMG already created and populated"
@@ -364,13 +340,13 @@ stage_image() {
     [[ -f "$ROOTFS_STAGE_DIR/.bootstrapped" ]] || stage_rootfs
 
     unmount_image
-    mkdir -p "$OUT_DIR" "$MNT_ROOT" "$MNT_BOOT" "$MNT_TOP"
+    mkdir -p "$OUT_DIR" "$MNT_ROOT" "$MNT_BOOT"
     rm -f "$OUT_IMG" "$OUT_IMG.populated"
 
-    log "Creating sparse image $OUT_IMG ($IMG_SIZE, ROOT_FS=$ROOT_FS)"
+    log "Creating sparse image $OUT_IMG ($IMG_SIZE, ext4)"
     truncate -s "$IMG_SIZE" "$OUT_IMG"
 
-    log "Partitioning $OUT_IMG (MBR: ${BOOT_MB}MiB FAT32 /boot/firmware + $ROOT_FS /)"
+    log "Partitioning $OUT_IMG (MBR: ${BOOT_MB}MiB FAT32 /boot/firmware + ext4 /)"
     parted --script "$OUT_IMG" \
         mklabel msdos \
         mkpart primary fat32 1MiB "$((BOOT_MB + 1))MiB" \
@@ -382,69 +358,34 @@ stage_image() {
     partprobe "$LOOP_DEV" || true
     udevadm settle 2>/dev/null || sleep 1
 
-    log "Formatting partitions (${LOOP_DEV}p1=FAT32, ${LOOP_DEV}p2=$ROOT_FS)"
+    log "Formatting partitions (${LOOP_DEV}p1=FAT32, ${LOOP_DEV}p2=ext4)"
     mkfs.vfat -F 32 -n BOOT "${LOOP_DEV}p1" >/dev/null
 
-    local boot_puuid root_puuid root_fsuuid
+    local boot_puuid root_puuid
     boot_puuid="$(blkid -s PARTUUID -o value "${LOOP_DEV}p1")"
     root_puuid="$(blkid -s PARTUUID -o value "${LOOP_DEV}p2")"
 
-    if [[ "$ROOT_FS" == "btrfs" ]]; then
-        mkfs.btrfs -f -L kali-root "${LOOP_DEV}p2" >/dev/null
-        root_fsuuid="$(blkid -s UUID -o value "${LOOP_DEV}p2")"
+    mkfs.ext4 -F -L ROOTFS -O ^metadata_csum_seed "${LOOP_DEV}p2" >/dev/null
+    mount -o noatime "${LOOP_DEV}p2" "$MNT_ROOT"
+    mkdir -p "$MNT_ROOT/boot/firmware"
+    mount "${LOOP_DEV}p1" "$MNT_BOOT"
 
-        mount -t btrfs -o "subvolid=5,$BTRFS_BUILD_OPTS" "${LOOP_DEV}p2" "$MNT_TOP"
-        for sv in @Kali boot @home @var-log @var-cache @snapshots @stock-snapshots @swap; do
-            btrfs subvolume create "$MNT_TOP/$sv" >/dev/null
-        done
-        chattr +C "$MNT_TOP/@var-log" 2>/dev/null || true
-        mkdir -p "$MNT_TOP/@var-log/journal"
-        chattr +C "$MNT_TOP/@var-log/journal" 2>/dev/null || true
-        btrfs filesystem mkswapfile --size 1g "$MNT_TOP/@swap/swapfile" >/dev/null
-        umount "$MNT_TOP"
+    log "Copying Kali rootfs into mounted ext4 image via rsync"
+    rsync -HPaAXvz -q --exclude='.bootstrapped' --exclude='/boot/firmware/*' \
+        "$ROOTFS_STAGE_DIR/" "$MNT_ROOT/"
 
-        mount_btrfs_layout "${LOOP_DEV}p2" "${LOOP_DEV}p1"
-
-        log "Copying Kali rootfs into zstd-compressed Btrfs subvolumes via rsync"
-        rsync -HPaAXvz -q --exclude='.bootstrapped' --exclude='/boot/firmware/*' \
-            "$ROOTFS_STAGE_DIR/" "$MNT_ROOT/"
-        mkdir -p "$MNT_ROOT/var/log/journal" "$MNT_ROOT/var/swap"
-        chattr +C "$MNT_ROOT/var/log/journal" 2>/dev/null || true
-
-        cat > "$MNT_ROOT/etc/fstab" <<EOF
-proc            /proc           proc    defaults          0       0
-PARTUUID=${boot_puuid}  /boot/firmware  vfat    defaults          0       2
-UUID=${root_fsuuid}     /               btrfs   ${BTRFS_RUNTIME_OPTS}                     0       0
-UUID=${root_fsuuid}     /boot           btrfs   ${BTRFS_RUNTIME_OPTS},subvol=boot         0       0
-UUID=${root_fsuuid}     /home           btrfs   ${BTRFS_RUNTIME_OPTS},subvol=@home        0       0
-UUID=${root_fsuuid}     /var/log        btrfs   ${BTRFS_RUNTIME_OPTS},subvol=@var-log     0       0
-UUID=${root_fsuuid}     /var/cache      btrfs   ${BTRFS_RUNTIME_OPTS},subvol=@var-cache   0       0
-UUID=${root_fsuuid}     /var/swap       btrfs   noatime,ssd,space_cache=v2,nofail,subvol=@swap  0  0
-/var/swap/swapfile      none            swap    sw,nofail,pri=10                          0       0
-EOF
-    else
-        mkfs.ext4 -F -L ROOTFS -O ^metadata_csum_seed "${LOOP_DEV}p2" >/dev/null
-        mount -o noatime "${LOOP_DEV}p2" "$MNT_ROOT"
-        mkdir -p "$MNT_ROOT/boot/firmware"
-        mount "${LOOP_DEV}p1" "$MNT_BOOT"
-
-        log "Copying Kali rootfs into mounted ext4 image via rsync"
-        rsync -HPaAXvz -q --exclude='.bootstrapped' --exclude='/boot/firmware/*' \
-            "$ROOTFS_STAGE_DIR/" "$MNT_ROOT/"
-
-        cat > "$MNT_ROOT/etc/fstab" <<EOF
+    cat > "$MNT_ROOT/etc/fstab" <<EOF
 proc            /proc           proc    defaults          0       0
 PARTUUID=${boot_puuid}  /boot/firmware  vfat    defaults          0       2
 PARTUUID=${root_puuid}  /               ext4    defaults,noatime  0       1
 EOF
-    fi
 
     if [[ ! -L "$MNT_ROOT/boot/overlays" ]]; then
         ln -sf firmware/overlays "$MNT_ROOT/boot/overlays"
     fi
 
     touch "$OUT_IMG.populated"
-    ok "Image partitioned, formatted ($ROOT_FS) & populated (ROOT PARTUUID=$root_puuid)"
+    ok "Image partitioned, formatted (ext4) & populated (ROOT PARTUUID=$root_puuid)"
 }
 
 stage_mount() {
@@ -456,22 +397,14 @@ stage_mount() {
         LOOP_DEV="$(sed 's/p[0-9]*$//' <<< "$src_dev")"
         return 0
     fi
-    mkdir -p "$MNT_ROOT" "$MNT_BOOT" "$MNT_TOP"
+    mkdir -p "$MNT_ROOT" "$MNT_BOOT"
     LOOP_DEV="$(losetup -fP --show "$OUT_IMG")"
     partprobe "$LOOP_DEV" || true
     udevadm settle 2>/dev/null || sleep 1
-    local detected_fs
-    detected_fs="$(blkid -s TYPE -o value "${LOOP_DEV}p2" 2>/dev/null || echo "$ROOT_FS")"
-    if [[ "$detected_fs" == "btrfs" ]]; then
-        ROOT_FS="btrfs"
-        mount_btrfs_layout "${LOOP_DEV}p2" "${LOOP_DEV}p1"
-    else
-        ROOT_FS="ext4"
-        mount -o noatime "${LOOP_DEV}p2" "$MNT_ROOT"
-        mkdir -p "$MNT_ROOT/boot/firmware"
-        mount "${LOOP_DEV}p1" "$MNT_BOOT"
-    fi
-    ok "Image loop-mounted on $LOOP_DEV ($ROOT_FS)"
+    mount -o noatime "${LOOP_DEV}p2" "$MNT_ROOT"
+    mkdir -p "$MNT_ROOT/boot/firmware"
+    mount "${LOOP_DEV}p1" "$MNT_BOOT"
+    ok "Image loop-mounted on $LOOP_DEV (ext4)"
 }
 
 # ─── Stage 04: Install CM0 Bootloader, 6.18.39 Kernel & Wireless Firmware ────
@@ -744,13 +677,9 @@ DEBCONF
 rm -f /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/cache/apt/archives/lock
 dpkg --configure -a || true
 
-EXTRA_FS_PKGS=()
-[ "$ROOT_FS" = "btrfs" ] && EXTRA_FS_PKGS+=(btrfs-progs)
-
 eatmydata apt-get install -y --no-install-recommends \
     -o Dpkg::Options::="--force-confdef" \
     -o Dpkg::Options::="--force-confold" \
-    "${EXTRA_FS_PKGS[@]}" \
     kali-defaults \
     kali-menu \
     kali-themes-common \
@@ -774,6 +703,7 @@ eatmydata apt-get install -y --no-install-recommends \
     fuse3 \
     sway \
     umtp-responder \
+    usbip \
     iperf3 \
     parted \
     psmisc \
@@ -1235,7 +1165,7 @@ EOF
 
 # ─── Stage 08: Build 320x170 Shell, Wayland Apps, LCD Utilities & Launcher ───
 stage_launcher() {
-    log "Installing Kali Cyberdeck Shell (czctl), 12 Wayland apps, C utilities & APPLaunch"
+    log "Installing Kali Cyberdeck Shell (czctl), 9 Wayland apps, C utilities & APPLaunch"
 
     install -d -m 755 "$MNT_ROOT/usr/bin" \
                       "$MNT_ROOT/usr/local/bin" \
@@ -1256,7 +1186,9 @@ stage_launcher() {
         "$MNT_ROOT/home/kali/payloads" \
         "$MNT_ROOT/home/kali/ir" \
         "$MNT_ROOT/home/kali/captures" \
-        "$MNT_ROOT/home/kali/Recordings"
+        "$MNT_ROOT/home/kali/Recordings" \
+        "$MNT_ROOT/home/kali/Videos" \
+        "$MNT_ROOT/home/kali/Pictures"
 
     install -m 755 "$SCRIPT_DIR/scripts/cz-usb-gadget"     "$MNT_ROOT/usr/local/bin/cz-usb-gadget"
     install -m 755 "$SCRIPT_DIR/scripts/cz-flipper-gadget" "$MNT_ROOT/usr/local/bin/cz-flipper-gadget"
@@ -1276,10 +1208,6 @@ stage_launcher() {
           "$SCRIPT_DIR/src/cz-sysmon.c" \
           "$SCRIPT_DIR/src/cz-term.c" \
           "$SCRIPT_DIR/src/cz-term80.c" \
-          "$SCRIPT_DIR/src/cz-wifiscan.c" \
-          "$SCRIPT_DIR/src/cz-lanscan.c" \
-          "$SCRIPT_DIR/src/cz-pktsniff.c" \
-          "$SCRIPT_DIR/src/cz-usbgadget.c" \
           "$MNT_ROOT/usr/src/cz-kali/"
 
     run_chroot <<'CHROOT'
@@ -1289,15 +1217,12 @@ rm -rf /usr/src/cz-kali
 CHROOT
 
     # Install Cortex-A53 prebuilt binaries + compatibility symlinks
-    local shell_bins=(czctl kali-usb-deck flipctl-sysmon cz-term
-                      flipctl-recorder flipctl-radio flipctl-disk-bench flipctl-bt-hid)
-    [[ "$ROOT_FS" == "btrfs" ]] && shell_bins+=(cz-boot-menu)
+    local shell_bins=(czctl kali-usb-deck cz-term)
     for sb in "${shell_bins[@]}"; do
         install -m 755 "$PREBUILT_SHELL_DIR/bin/$sb" "$MNT_ROOT/usr/bin/$sb"
     done
     ln -sfn czctl "$MNT_ROOT/usr/bin/flipctl"
     ln -sfn cz-term "$MNT_ROOT/usr/bin/cz-flipper-term"
-    [[ "$ROOT_FS" == "btrfs" ]] && ln -sfn cz-boot-menu "$MNT_ROOT/usr/bin/flipper-boot-menu"
 
     # Install Wayland .fap.sh bundles, :8899 Web KVM assets, payloads & /usr/share/flipctl symlink
     rm -rf "$MNT_ROOT/usr/share/czctl/assets/remote" "$MNT_ROOT/usr/share/flipctl"
@@ -1336,23 +1261,6 @@ DOCEOF
     for p in "$MNT_ROOT/usr/share/czctl/payloads/"*.ir; do
         [[ -f "$p" ]] && install -m 644 -o 1000 -g 1000 "$p" "$MNT_ROOT/home/kali/ir/$(basename "$p")"
     done
-
-    # Install Btrfs multi-profile & BLS management tools + pre-apt snapshot hook only when ROOT_FS=btrfs
-    if [[ "$ROOT_FS" == "btrfs" ]]; then
-        install -d -m 755 "$MNT_ROOT/etc/kernel/install.d" \
-                          "$MNT_ROOT/etc/apt/apt.conf.d" \
-                          "$MNT_ROOT/usr/lib/systemd/system"
-        install -m 755 "$SCRIPT_DIR/overlays/btrfs-tools/scripts/"* "$MNT_ROOT/usr/local/sbin/"
-        install -m 644 "$SCRIPT_DIR/overlays/btrfs-tools/libs/"* "$MNT_ROOT/usr/lib/"
-        install -m 755 "$SCRIPT_DIR/overlays/btrfs-tools/hooks/"* "$MNT_ROOT/etc/kernel/install.d/"
-        install -m 644 "$SCRIPT_DIR/overlays/btrfs-tools/systemd/"* "$MNT_ROOT/usr/lib/systemd/system/"
-        install -m 644 "$SCRIPT_DIR/overlays/btrfs-tools/apt/80-flipper-apt-backup" \
-            "$MNT_ROOT/etc/apt/apt.conf.d/80-flipper-apt-backup"
-        if [[ -f "$MNT_ROOT/usr/lib/systemd/system/flipper-bless-boot.service" ]]; then
-            ln -sfn /usr/lib/systemd/system/flipper-bless-boot.service \
-                "$MNT_ROOT/etc/systemd/system/multi-user.target.wants/flipper-bless-boot.service"
-        fi
-    fi
 
     # Install czctl.service (with Alias=flipctl.service), cz-stealth.service, cz-ui-ensure.service, and activate DEFAULT_UI
     install -m 644 "$SCRIPT_DIR/overlays/systemd/czctl.service" "$MNT_ROOT/etc/systemd/system/czctl.service"
@@ -1430,7 +1338,7 @@ EOF
     python3 "$SCRIPT_DIR/scripts/configure-kali-launcher.py" "$MNT_ROOT"
     chown -R 1000:1000 "$MNT_ROOT/home/kali/.config"
 
-    ok "czctl shell, 12 Wayland apps, USB OTG Arsenal, C utilities & on-demand stock M5 APPLaunch installed"
+    ok "czctl shell, 9 Wayland apps, USB OTG Arsenal, C utilities & on-demand stock M5 APPLaunch installed"
 }
 
 # ─── Stage 09: Boot Partition Configuration (config.txt, cmdline.txt, splash) ─
@@ -1524,28 +1432,16 @@ EOF
     # Important:
     # - NO console=serial0,115200 / console=ttyS0: keeps /dev/ttyS0 free for the LoRa+GNSS Cap
     # - fbcon=map:99: keeps kernel fbcon off /dev/fb_lcd so czctl / APPLaunch owns LCD cleanly
-    if [[ "$ROOT_FS" == "btrfs" ]]; then
-        local base_cmdline="console=tty1 root=PARTUUID=${root_puuid} rootfstype=btrfs rw rootwait quiet splash plymouth.ignore-serial-consoles fbcon=map:99 consoleblank=0 modules-load=dwc2 cfg80211.ieee80211_regdom=${WIFI_REGDOM}"
-        echo "${base_cmdline} rootflags=subvol=@Kali,compress=zstd:3,noatime" > "$MNT_BOOT/cmdline.txt"
-        install -d -m 755 "$MNT_ROOT/etc/kernel"
-        echo "$base_cmdline" > "$MNT_ROOT/etc/kernel/cmdline"
-        cat > "$MNT_ROOT/etc/kernel/flipper-profiles" <<'PROFILES'
-kali   |Kali Arsenal  |rootflags=subvol=@Kali,compress=zstd:3,noatime   | | |Primary Kali Cyberdeck + Wayland Apps + HDMI
-router |Wi-Fi Router  |rootflags=subvol=@Router,compress=zstd:3,noatime | | |2.4 GHz AP + USB0 LAN Bridge (192.168.50.1) + WAN NAT
-minimal|Kali Minimal  |rootflags=subvol=@Minimal,compress=zstd:3,noatime| | |Lean Low-RAM Field Deck (Desktop/BT off)
-PROFILES
-    else
-        cat > "$MNT_BOOT/cmdline.txt" <<EOF
+    cat > "$MNT_BOOT/cmdline.txt" <<EOF
 console=tty1 root=PARTUUID=${root_puuid} rootfstype=ext4 fsck.repair=yes rootwait quiet fbcon=map:99 consoleblank=0 modules-load=dwc2 cfg80211.ieee80211_regdom=${WIFI_REGDOM}
 EOF
-    fi
 
     for f in config.txt cmdline.txt; do
         printf "DO NOT EDIT THIS FILE\n\nThe active boot configuration is at /boot/firmware/%s\n" "$f" \
             > "$MNT_ROOT/boot/$f"
     done
 
-    ok "Boot partition configured (ROOT PARTUUID=$root_puuid, ROOT_FS=$ROOT_FS)"
+    ok "Boot partition configured (ROOT PARTUUID=$root_puuid, ext4)"
 }
 
 # ─── Stage 10: Hardware, Audio, Display, Low-RAM & System Configs ────────────
@@ -1851,7 +1747,7 @@ Storage=volatile
 RuntimeMaxUse=16M
 EOF
 
-    # 10. Firmware sync hooks (and optional Btrfs initramfs8 profile recovery selector)
+    # 10. Firmware sync hooks
     install -d -m 755 "$MNT_ROOT/etc/kernel/postinst.d" \
                       "$MNT_ROOT/etc/initramfs/post-update.d"
 
@@ -1884,35 +1780,6 @@ exit 0
 ISYNC
     chmod 755 "$MNT_ROOT/etc/initramfs/post-update.d/zz-cz-firmware-sync"
 
-    if [[ "$ROOT_FS" == "btrfs" ]]; then
-        install -d -m 755 "$MNT_ROOT/etc/initramfs-tools/hooks" \
-                          "$MNT_ROOT/etc/initramfs-tools/scripts/local-top"
-        install -m 755 "$SCRIPT_DIR/overlays/initramfs/hook-flipper-boot-menu" \
-            "$MNT_ROOT/etc/initramfs-tools/hooks/flipper-boot-menu"
-        install -m 755 "$SCRIPT_DIR/overlays/initramfs/local-top-flipper-boot-menu" \
-            "$MNT_ROOT/etc/initramfs-tools/scripts/local-top/flipper-boot-menu"
-
-        for mod in \
-            btrfs crc32c_generic xxhash_generic zstd_compress xor raid6_pq \
-            spi_bcm2835 i2c_bcm2835 i2c_mux i2c_mux_pinctrl regmap_i2c \
-            gpio_forwarder m5ioe1 pwm_bl_m5stack \
-            drm_mipi_dbi panel_mipi_dbi_m \
-            tca8418_keypad_m5stack matrix_keymap
-        do
-            grep -qx "$mod" "$MNT_ROOT/etc/initramfs-tools/modules" 2>/dev/null \
-                || echo "$mod" >> "$MNT_ROOT/etc/initramfs-tools/modules"
-        done
-
-        run_chroot <<'CHROOT'
-set -e
-if [ ! -f "/boot/vmlinuz-$KVER" ] && [ -f /boot/firmware/kernel8.img ]; then
-    cp -f /boot/firmware/kernel8.img "/boot/vmlinuz-$KVER"
-fi
-update-initramfs -u -k "$KVER" || update-initramfs -c -k "$KVER"
-cp -f "/boot/initrd.img-$KVER" /boot/firmware/initramfs8
-CHROOT
-    fi
-
     ok "All hardware, audio, display, low-RAM & peripheral configs staged"
 }
 
@@ -1941,9 +1808,31 @@ wifi.scan-rand-mac-address=yes
 ipv4.dhcp-send-hostname=0
 ipv6.dhcp-send-hostname=0
 EOF
-    install -d -m 755 "$MNT_ROOT/etc/sysctl.d"
+    install -d -m 755 "$MNT_ROOT/etc/sysctl.d" "$MNT_ROOT/etc/chromium.d"
+    cat > "$MNT_ROOT/etc/chromium.d/zz-cz-lowram" <<'EOF'
+# Tune Chromium for CardputerZero 512 MB LPDDR2 RAM (zz- runs last after default-flags & extensions)
+export CHROMIUM_FLAGS="--no-default-browser-check --no-first-run --disable-pings --media-router=0 --no-proxy-server --no-sandbox --no-zygote --in-process-gpu --disable-gpu --disable-gpu-compositing --disable-software-rasterizer --disable-webgl --disable-webgl2 --disable-3d-apis --disable-accelerated-2d-canvas --disable-accelerated-video-decode --renderer-process-limit=1 --disable-site-isolation-trials --disable-extensions --disable-component-extensions-with-background-pages --disable-background-networking --disable-sync --disable-translate --disable-dev-shm-usage --mute-audio --autoplay-policy=user-gesture-required --disk-cache-size=1 --media-cache-size=1 --aggressive-cache-discard --skia-resource-cache-limit-mb=8 --skia-font-cache-limit-mb=2 --num-raster-threads=1 --blink-settings=imageAnimationPolicy=2 --disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,BackForwardCache,Prerender2,SitePerProcess,IsolateOrigins,SpareRendererForSitePerProcess,AudioServiceOutOfProcess,PaintHolding --js-flags=--max-old-space-size=32,--optimize-for-size"
+
+case " $* " in
+  *" --headless "*|*" --headless="*)
+    if [ -x /usr/lib/chromium/chromium-headless-shell ]; then
+      _cz_n=$#
+      while [ $_cz_n -gt 0 ]; do
+        case "$1" in
+          --use-angle=*|--enable-gpu*|--ozone-override-screen-size=*) ;;
+          *) set -- "$@" "$1" ;;
+        esac
+        shift
+        _cz_n=$((_cz_n - 1))
+      done
+      exec /usr/lib/chromium/chromium-headless-shell $CHROMIUM_FLAGS "$@"
+    fi
+    ;;
+esac
+EOF
     cat > "$MNT_ROOT/etc/sysctl.d/50-cz-network.conf" <<'EOF'
-# Standard Debian/Kali sysctl defaults (unprivileged ping, fq_codel, fs link guards)
+# Standard Debian/Kali sysctl defaults (unprivileged ping, dmesg, fq_codel, fs link guards)
+-kernel.dmesg_restrict = 0
 -net.ipv4.ping_group_range = 0 2147483647
 -net.core.default_qdisc = fq_codel
 net.ipv4.conf.default.rp_filter = 2
@@ -1972,7 +1861,7 @@ ff02::1		ip6-allnodes
 ff02::2		ip6-allrouters
 EOF
 
-    # First-boot SD card root partition & Btrfs/ext4 online expansion
+    # First-boot SD card root partition & ext4 online expansion
     install -d -m 755 "$MNT_ROOT/usr/local/sbin" "$MNT_ROOT/etc/systemd/system/multi-user.target.wants"
     cat > "$MNT_ROOT/usr/local/sbin/cz-firstboot-resize.sh" <<'EOF'
 #!/bin/sh
@@ -1981,17 +1870,12 @@ SENTINEL=/var/lib/cz-kali/.resized
 [ -e "$SENTINEL" ] && exit 0
 SRC=$(findmnt -no SOURCE /)
 DEV=${SRC%%\[*}
-FSTYPE=$(findmnt -no FSTYPE / 2>/dev/null || true)
 DISK=$(lsblk -no PKNAME "$DEV" 2>/dev/null || true)
 PART=$(printf '%s' "$DEV" | grep -oE '[0-9]+$' || true)
 if [ -n "$DISK" ] && [ -n "$PART" ]; then
     growpart "/dev/$DISK" "$PART" || true
     partprobe "/dev/$DISK" 2>/dev/null || true
-    if [ "$FSTYPE" = "btrfs" ]; then
-        btrfs filesystem resize max / || true
-    else
-        resize2fs "$DEV" || true
-    fi
+    resize2fs "$DEV" || true
 fi
 mkdir -p "$(dirname "$SENTINEL")"
 : > "$SENTINEL"
@@ -2044,125 +1928,7 @@ EOF
               "$MNT_ROOT/run" "$MNT_ROOT/home"
     chmod 1777 "$MNT_ROOT/tmp"
 
-    if [[ "$ROOT_FS" == "btrfs" ]]; then
-        log "Snapshotting Btrfs @Kali -> @Router, @Minimal, @stock-snapshots/* & BLS entries"
-        chroot_down
-
-        # Clean @Kali before snapshotting so @Router, @Minimal & stock snapshots carry zero build residue
-        cat > "$MNT_ROOT/etc/apt/sources.list" <<'EOF'
-deb http://http.kali.org/kali kali-rolling main contrib non-free non-free-firmware
-EOF
-        rm -rf "$MNT_ROOT/var/lib/apt/lists/"* \
-               "$MNT_ROOT/var/cache/apt/archives/"*.deb \
-               "$MNT_ROOT/var/cache/cz-build" \
-               "$MNT_ROOT/etc/ssh/"ssh_host_*_key* \
-               "$MNT_ROOT/root/.bash_history" \
-               "$MNT_ROOT/var/lib/dbus/machine-id"
-        rm -f "$MNT_ROOT/etc/resolv.conf"
-        echo "nameserver 1.1.1.1" > "$MNT_ROOT/etc/resolv.conf"
-        echo "uninitialized" > "$MNT_ROOT/etc/machine-id"
-
-        if ! grep -q '^BUILD_ID=' "$MNT_ROOT/etc/os-release"; then
-            echo "BUILD_ID=${BUILD_ID}" >> "$MNT_ROOT/etc/os-release"
-        fi
-        install -d -m 755 "$MNT_ROOT/etc/kernel"
-        printf 'origin_stock_name=%s\n' "@Kali_${BUILD_ID}_stock" > "$MNT_ROOT/etc/profile_origin"
-        printf '%s\n' "900-flipperos-Kali" > "$MNT_ROOT/etc/kernel/entry-token"
-        btrfs filesystem sync "$MNT_ROOT"
-
-        mkdir -p "$MNT_TOP"
-        mount -t btrfs -o "subvolid=5,$BTRFS_BUILD_OPTS" "${LOOP_DEV}p2" "$MNT_TOP"
-
-        # Remove any stale derived subvolumes if re-running stage_tweaks
-        local stale_sv
-        for stale_sv in \
-            "$MNT_TOP/@Router" \
-            "$MNT_TOP/@Minimal" \
-            "$MNT_TOP/@stock-snapshots/@Kali_${BUILD_ID}_stock" \
-            "$MNT_TOP/@stock-snapshots/@Router_${BUILD_ID}_stock" \
-            "$MNT_TOP/@stock-snapshots/@Minimal_${BUILD_ID}_stock"
-        do
-            if [[ -d "$stale_sv" ]]; then
-                btrfs property set "$stale_sv" ro false 2>/dev/null || true
-                btrfs subvolume delete "$stale_sv" >/dev/null
-            fi
-        done
-
-        # 1. Read-only stock snapshot of @Kali
-        btrfs subvolume snapshot -r "$MNT_TOP/@Kali" "$MNT_TOP/@stock-snapshots/@Kali_${BUILD_ID}_stock" >/dev/null
-
-        # 2. @Router profile (br-lan 192.168.50.1/24 + wlan0 2.4 GHz AP + usb0 slave + eth0 WAN NAT)
-        btrfs subvolume snapshot "$MNT_TOP/@Kali" "$MNT_TOP/@Router" >/dev/null
-        cp -a "$SCRIPT_DIR/overlays/profile-router/"* "$MNT_TOP/@Router/"
-        chmod 600 "$MNT_TOP/@Router/etc/NetworkManager/system-connections/"*.nmconnection
-        install -d -m 755 "$MNT_TOP/@Router/etc/systemd/system/multi-user.target.wants"
-        local rsvc
-        for rsvc in cz-router-usb.service router-lan-bridge.service router-ap-2g.service router-lan-usb0.service; do
-            ln -sfn "/etc/systemd/system/$rsvc" "$MNT_TOP/@Router/etc/systemd/system/multi-user.target.wants/$rsvc"
-        done
-        sed -i 's/^HDMI_DESKTOP_MODE=.*/HDMI_DESKTOP_MODE=off/' "$MNT_TOP/@Router/etc/default/cz-hdmi-desktop"
-        printf 'origin_stock_name=%s\n' "@Router_${BUILD_ID}_stock" > "$MNT_TOP/@Router/etc/profile_origin"
-        printf '%s\n' "800-flipperos-Router" > "$MNT_TOP/@Router/etc/kernel/entry-token"
-        btrfs subvolume snapshot -r "$MNT_TOP/@Router" "$MNT_TOP/@stock-snapshots/@Router_${BUILD_ID}_stock" >/dev/null
-
-        # 3. @Minimal profile (HDMI desktop off, LightDM/Bluetooth/ModemManager masked)
-        btrfs subvolume snapshot "$MNT_TOP/@Kali" "$MNT_TOP/@Minimal" >/dev/null
-        sed -i 's/^HDMI_DESKTOP_MODE=.*/HDMI_DESKTOP_MODE=off/' "$MNT_TOP/@Minimal/etc/default/cz-hdmi-desktop"
-        local heavy_svc
-        for heavy_svc in lightdm.service bluetooth.service ModemManager.service; do
-            rm -f "$MNT_TOP/@Minimal/etc/systemd/system/multi-user.target.wants/$heavy_svc" \
-                  "$MNT_TOP/@Minimal/etc/systemd/system/graphical.target.wants/$heavy_svc"
-            ln -sfn /dev/null "$MNT_TOP/@Minimal/etc/systemd/system/$heavy_svc"
-        done
-        printf 'origin_stock_name=%s\n' "@Minimal_${BUILD_ID}_stock" > "$MNT_TOP/@Minimal/etc/profile_origin"
-        printf '%s\n' "700-flipperos-Minimal" > "$MNT_TOP/@Minimal/etc/kernel/entry-token"
-        btrfs subvolume snapshot -r "$MNT_TOP/@Minimal" "$MNT_TOP/@stock-snapshots/@Minimal_${BUILD_ID}_stock" >/dev/null
-
-        # 4. Seed BLS entries in shared boot/loader/entries/
-        local os_key kver_id entries_dir root_puuid base_cmdline
-        os_key="$(. "$MNT_TOP/@Kali/etc/os-release"; printf '%s' "${IMAGE_ID:-$ID}")"
-        kver_id="${KVER//+/_}"
-        entries_dir="$MNT_TOP/boot/loader/entries"
-        root_puuid="$(blkid -s PARTUUID -o value "${LOOP_DEV}p2")"
-        base_cmdline="console=tty1 root=PARTUUID=${root_puuid} rootfstype=btrfs rw rootwait quiet splash plymouth.ignore-serial-consoles fbcon=map:99 consoleblank=0 modules-load=dwc2 cfg80211.ieee80211_regdom=${WIFI_REGDOM}"
-        install -d -m 755 "$entries_dir"
-        rm -f "$entries_dir/"*-flipperos-*.conf
-
-        cat > "$entries_dir/900-flipperos-Kali-${kver_id}.conf" <<BLS_KALI
-# Boot Loader Specification type#1 entry (Kali Cyberdeck CardputerZero)
-title      Kali Arsenal ${KVER}
-version    ${KVER}
-sort-key   ${os_key}-0100-Kali-0
-options    ${base_cmdline} rootflags=subvol=@Kali,compress=zstd:3,noatime
-linux      /boot/vmlinuz-${KVER}
-initrd     /boot/initrd.img-${KVER}
-BLS_KALI
-
-        cat > "$entries_dir/800-flipperos-Router-${kver_id}.conf" <<BLS_ROUTER
-# Boot Loader Specification type#1 entry (Kali Cyberdeck CardputerZero)
-title      Wi-Fi Router ${KVER}
-version    ${KVER}
-sort-key   ${os_key}-1200-Router-0
-options    ${base_cmdline} rootflags=subvol=@Router,compress=zstd:3,noatime
-linux      /boot/vmlinuz-${KVER}
-initrd     /boot/initrd.img-${KVER}
-BLS_ROUTER
-
-        cat > "$entries_dir/700-flipperos-Minimal-${kver_id}.conf" <<BLS_MIN
-# Boot Loader Specification type#1 entry (Kali Cyberdeck CardputerZero)
-title      Kali Minimal ${KVER}
-version    ${KVER}
-sort-key   ${os_key}-1300-Minimal-0
-options    ${base_cmdline} rootflags=subvol=@Minimal,compress=zstd:3,noatime
-linux      /boot/vmlinuz-${KVER}
-initrd     /boot/initrd.img-${KVER}
-BLS_MIN
-
-        btrfs filesystem sync "$MNT_TOP"
-        umount "$MNT_TOP"
-    fi
-
-    ok "First-boot services, NetworkManager, hostname & OS profiles configured"
+    ok "First-boot services, NetworkManager & hostname configured"
 }
 
 # ─── Stage 12: Comprehensive Automated Hardware & System Verification ────────
@@ -2192,11 +1958,11 @@ if [ -x /usr/share/APPLaunch/bin/M5CardputerZero-AppStore ]; then
         echo "LDD_FAIL:M5CardputerZero-AppStore"
     fi
 fi
-# 3. Check framebuffer shim + all 6 native 320x170 Kali C binaries + 9 Cortex-A53 shell/app binaries
+# 3. Check framebuffer shim + native 320x170 Kali C binaries + Cortex-A53 shell/app binaries
 if ldd /usr/lib/cz-kali/libcz_fb_lcd.so | grep -q 'not found'; then
     echo "LDD_FAIL:libcz_fb_lcd.so"
 fi
-for app in cz-sysmon cz-term80 cz-wifiscan cz-lanscan cz-pktsniff cz-usbgadget; do
+for app in cz-sysmon cz-term80; do
     if ldd "/usr/local/bin/$app" | grep -q 'not found'; then
         echo "LDD_FAIL:$app"
     fi
@@ -2206,15 +1972,11 @@ for app in cz-sysmon cz-term80 cz-wifiscan cz-lanscan cz-pktsniff cz-usbgadget; 
     fi
     rm -f /tmp/cz_verify.ppm
 done
-for sb in czctl kali-usb-deck flipctl-sysmon cz-term \
-          flipctl-recorder flipctl-radio flipctl-disk-bench flipctl-bt-hid; do
+for sb in czctl kali-usb-deck cz-term; do
     if ldd "/usr/bin/$sb" | grep -q 'not found'; then
         echo "LDD_FAIL:$sb"
     fi
 done
-if [ "$ROOT_FS" = "btrfs" ] && ldd /usr/bin/cz-boot-menu | grep -q 'not found'; then
-    echo "LDD_FAIL:cz-boot-menu"
-fi
 echo "LCD_REDIRECT_OK" > /tmp/cz_fake_lcd
 redir_out=$(CZ_FORCE_FB_LCD=1 CZ_FB_TARGET=/tmp/cz_fake_lcd LD_PRELOAD=/usr/lib/cz-kali/libcz_fb_lcd.so \
     python3 -c 'import os, subprocess; fd=os.open("/dev/fb0", os.O_RDWR); d=os.read(fd, 32).decode().strip(); os.close(fd); c=subprocess.check_output(["/bin/sh","-c","printf %s \"${LD_PRELOAD:-CLEAN}\""]).decode(); print(f"{d}:{c}")')
@@ -2261,7 +2023,7 @@ CHROOT
         vfail "Binary/Module check failed: $bad"
     done
     if ! grep -qE '^(LDD_FAIL|VERMAGIC_FAIL|RTC_ALIAS_FAIL|RENDER_FAIL|FB_REDIRECT_FAIL)' <<< "$chroot_report"; then
-        ok "ldd library resolution, all 6 native 320x170 Kali apps, fb_lcd shim & module vermagic ($KVER) verified inside chroot"
+        ok "ldd library resolution, native 320x170 C apps, fb_lcd shim & module vermagic ($KVER) verified inside chroot"
         VERIFY_PASS=$((VERIFY_PASS + 12))
     fi
 
@@ -2364,12 +2126,10 @@ CHROOT
     ipa_needed="$(readelf -d "$MNT_ROOT$RPI_LIBCAMERA_DIR/usr/lib/aarch64-linux-gnu/libcamera/ipa/ipa_rpi_vc4.so" 2>/dev/null | grep -oE 'libcamera\.so\.[0-9]+\.[0-9]+' | head -n1 || true)"
     vcheck "[[ -n '$cam_needed' && '$cam_needed' == '$ipa_needed' ]]" "Camera IPA SONAME mismatch (camera_app.real=$cam_needed vs ipa_rpi_vc4.so=$ipa_needed)"
 
-    # Cortex-A53 czctl shell, ARMv8.0 binaries (unguarded LSE gate), 12 Wayland apps & :8899 Web KVM
+    # Cortex-A53 czctl shell, ARMv8.0 binaries (unguarded LSE gate), 9 Wayland apps & :8899 Web KVM
     local objdump_bin="objdump"
     [[ "$HOST_ARCH" != "aarch64" ]] && objdump_bin="aarch64-linux-gnu-objdump"
-    local verify_bins=(czctl kali-usb-deck flipctl-sysmon cz-term
-                       flipctl-recorder flipctl-radio flipctl-disk-bench flipctl-bt-hid)
-    [[ "$ROOT_FS" == "btrfs" ]] && verify_bins+=(cz-boot-menu)
+    local verify_bins=(czctl kali-usb-deck cz-term)
     for sb in "${verify_bins[@]}"; do
         vcheck "[[ -x '$MNT_ROOT/usr/bin/$sb' ]]" "Missing Cortex-A53 binary: /usr/bin/$sb"
         local bad_lse=""
@@ -2386,10 +2146,8 @@ CHROOT
         vcheck "[[ -z '$bad_lse' ]]" "Unguarded ARMv8.1+ LSE atomic instruction in /usr/bin/$sb"
     done
     vcheck "[[ -L '$MNT_ROOT/usr/bin/flipctl' && -L '$MNT_ROOT/usr/bin/cz-flipper-term' && -L '$MNT_ROOT/usr/share/flipctl' ]]" "Missing compatibility symlinks for czctl/cz-term"
-    [[ "$ROOT_FS" == "btrfs" ]] && vcheck "[[ -L '$MNT_ROOT/usr/bin/flipper-boot-menu' ]] && dpkg_installed btrfs-progs" "Missing flipper-boot-menu symlink or btrfs-progs"
-    for fap in bt-arsenal.fap.sh bt-hid-remote.fap.sh disk-benchmark.fap.sh internet-radio.fap.sh \
-               ir-arsenal.fap.sh lan-scan.fap.sh net-matrix.fap.sh pkt-sniff.fap.sh \
-               sysmon.fap.sh usb-arsenal.fap.sh voice-recorder.fap.sh wifi-recon.fap.sh; do
+    for fap in bt-arsenal.fap.sh bt-hid-remote.fap.sh ir-arsenal.fap.sh lan-scan.fap.sh \
+               net-matrix.fap.sh pkt-sniff.fap.sh sysmon.fap.sh usb-arsenal.fap.sh wifi-recon.fap.sh; do
         vcheck "[[ -x '$MNT_ROOT/usr/share/czctl/apps/$fap' ]]" "Missing Wayland app bundle: /usr/share/czctl/apps/$fap"
     done
     for asset in page.html apps.html compare.html login.html remote.js; do
@@ -2401,9 +2159,9 @@ CHROOT
     vcheck "[[ -f '$MNT_ROOT/etc/cz-release' && -f '$MNT_ROOT/usr/share/czctl/ota-pub.pem' ]]" "Missing /etc/cz-release or /usr/share/czctl/ota-pub.pem"
     vcheck "[[ -f '$MNT_ROOT/etc/sysctl.d/50-cz-network.conf' ]] && getcap '$MNT_ROOT/usr/bin/ping' | grep -q 'cap_net_raw'" "Missing 50-cz-network.conf ping_group_range or cap_net_raw on /usr/bin/ping"
     vcheck "grep -qx 'uinput' '$MNT_ROOT/etc/modules-load.d/cardputerzero.conf' && grep -q 'KERNEL==\"uinput\"' '$MNT_ROOT/etc/udev/rules.d/70-cardputerzero-peripherals.rules'" "Missing uinput autoload or udev rule"
-    vcheck "dpkg_installed sway && dpkg_installed umtp-responder && dpkg_installed fuse3 && dpkg_installed iperf3 && dpkg_installed zstd" "Missing sway/umtp-responder/fuse3/iperf3/zstd"
+    vcheck "dpkg_installed sway && dpkg_installed umtp-responder && dpkg_installed usbip && dpkg_installed fuse3 && dpkg_installed iperf3 && dpkg_installed zstd" "Missing sway/umtp-responder/usbip/fuse3/iperf3/zstd"
     vcheck "dpkg_installed python3-requests && dpkg_installed kali-tweaks" "Missing python3-requests or kali-tweaks"
-    for kbin in cz-sysmon cz-term cz-term80 cz-wifiscan cz-lanscan cz-pktsniff cz-usbgadget cz-kali-menu cz-kali-pkgs cz-usb-gadget cz-flipper-gadget cz-badusb cz-ui-mode cz-hw-status cz-hdmi-hotplug cz-stealth cz-ota cz-cap-uart monstart monstop; do
+    for kbin in cz-sysmon cz-term cz-term80 cz-kali-menu cz-kali-pkgs cz-usb-gadget cz-flipper-gadget cz-badusb cz-ui-mode cz-hw-status cz-hdmi-hotplug cz-stealth cz-ota cz-cap-uart monstart monstop; do
         vcheck "[[ -x '$MNT_ROOT/usr/local/bin/$kbin' ]]" "Missing helper binary/script: /usr/local/bin/$kbin"
     done
     for leg_dt in kali-wifi.desktop kali-term80.desktop kali-zsh.desktop kali-menu.desktop kali-btop.desktop kali-lanscan.desktop kali-pktsniff.desktop kali-usbgadget.desktop kali-pkgs.desktop; do
@@ -2411,27 +2169,6 @@ CHROOT
     done
     vcheck "[[ -f '$MNT_ROOT/usr/share/APPLaunch/applications/kali-czctl.desktop' && -f '$MNT_ROOT/usr/share/APPLaunch/share/images/kali_czctl_100.png' ]]" "Missing Kali Cyberdeck return card/icon in APPLaunch"
     vcheck "grep -qE '\"app_desktop_kali_czctl_desktop_[0-9a-f]{8}\": 1' '$MNT_ROOT/home/kali/.config/cardputerzero/config.json'" "kali-czctl.desktop toggle missing in config.json"
-
-    if [[ "$ROOT_FS" == "btrfs" ]]; then
-        local sv_list initrd_list
-        sv_list="$(btrfs subvolume list "$MNT_ROOT" | awk '{print $NF}')"
-        for req_sv in @Kali @Router @Minimal boot @home @var-log @var-cache @snapshots @swap \
-                      "@stock-snapshots/@Kali_${BUILD_ID}_stock" \
-                      "@stock-snapshots/@Router_${BUILD_ID}_stock" \
-                      "@stock-snapshots/@Minimal_${BUILD_ID}_stock"; do
-            vcheck "grep -qxF '$req_sv' <<< '$sv_list'" "Missing Btrfs subvolume: $req_sv"
-        done
-        local bls_count=0
-        for bls_f in "$MNT_ROOT/boot/loader/entries/"*-flipperos-*.conf; do
-            [[ -f "$bls_f" ]] || continue
-            bls_count=$((bls_count + 1))
-            vcheck "grep -qw 'fbcon=map:99' '$bls_f' && ! grep -qE 'console=(serial0|ttyS0)' '$bls_f'" "BLS entry $bls_f missing fbcon=map:99 or claims serial0/ttyS0"
-        done
-        vcheck "(( bls_count >= 3 ))" "Expected >= 3 BLS entries in /boot/loader/entries, found $bls_count"
-        initrd_list="$(lsinitramfs "$MNT_BOOT/initramfs8" 2>/dev/null || true)"
-        vcheck "grep -qE '(^|/)usr/bin/cz-boot-menu$' <<< '$initrd_list' && grep -qE '(^|/)usr/bin/flipper-boot-menu$' <<< '$initrd_list'" "initramfs8 missing cz-boot-menu / flipper-boot-menu"
-        vcheck "grep -q 'btrfs\.ko' <<< '$initrd_list' && grep -q 'scripts/local-top/flipper-boot-menu' <<< '$initrd_list'" "initramfs8 missing btrfs.ko or local-top/flipper-boot-menu"
-    fi
     vcheck "[[ \"\$(stat -c '%u:%g' '$MNT_ROOT/home/kali/.config/cardputerzero/config.json')\" == '1000:1000' ]]" "config.json not owned by 1000:1000 (kali:kali)"
     vcheck "! dpkg_installed m5cardputerzero-piano && ! dpkg_installed m5cardputerzero-music && ! dpkg_installed m5cardputerzero-keyboard-guide" "Excluded demo packages still installed"
     for removed_dt in piano.desktop music.desktop keyboard-guide.desktop; do
@@ -2492,19 +2229,14 @@ EOF
 
     sync
     local root_part="${LOOP_DEV}p2"
-    if [[ "$ROOT_FS" == "btrfs" ]]; then
-        btrfs filesystem sync "$MNT_ROOT"
-        unmount_image
-    else
-        umount "$MNT_BOOT"
-        umount "$MNT_ROOT"
-        e2fsck -f -y "$root_part" || true
-        if command -v zerofree >/dev/null 2>&1; then
-            zerofree "$root_part" || true
-        fi
-        unmount_image
+    umount "$MNT_BOOT"
+    umount "$MNT_ROOT"
+    e2fsck -f -y "$root_part" || true
+    if command -v zerofree >/dev/null 2>&1; then
+        zerofree "$root_part" || true
     fi
-    ok "Image finalized ($ROOT_FS) & cleanly unmounted: $OUT_IMG"
+    unmount_image
+    ok "Image finalized (ext4) & cleanly unmounted: $OUT_IMG"
 }
 
 stage_compress() {
@@ -2553,15 +2285,9 @@ stage_deploy_ssh() {
     [[ -b "$p2" ]] || p2="${dev}p2"
     local mnt
     mnt="$(mktemp -d)"
-    if [[ "$(blkid -s TYPE -o value "$p2" 2>/dev/null || true)" == "btrfs" ]]; then
-        mount -t btrfs -o subvol=@home "$p2" "$mnt"
-        install -d -m 700 -o 1000 -g 1000 "$mnt/kali/.ssh"
-        install -m 600 -o 1000 -g 1000 "$pub" "$mnt/kali/.ssh/authorized_keys"
-    else
-        mount "$p2" "$mnt"
-        install -d -m 700 -o 1000 -g 1000 "$mnt/home/kali/.ssh"
-        install -m 600 -o 1000 -g 1000 "$pub" "$mnt/home/kali/.ssh/authorized_keys"
-    fi
+    mount "$p2" "$mnt"
+    install -d -m 700 -o 1000 -g 1000 "$mnt/home/kali/.ssh"
+    install -m 600 -o 1000 -g 1000 "$pub" "$mnt/home/kali/.ssh/authorized_keys"
     sync
     umount "$mnt"
     rmdir "$mnt"
