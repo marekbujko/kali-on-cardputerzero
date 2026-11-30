@@ -1,5 +1,4 @@
-//! Hardware brightness & CardputerZero M5IOE1 expansion rail controls, plus
-//! Flipper One LED group fallback.
+//! CardputerZero ST7789v3 PWM backlight, M5IOE1 expansion rails, Web KVM, and Stealth controls.
 //!
 //! CardputerZero exposes its ST7789v3 PWM backlight at `/sys/class/backlight/backlight`
 //! and its M5IOE1 I2C GPIO/power muxes under `/sys/class/leds/`:
@@ -10,133 +9,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Condvar, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 use std::thread;
-
-const DRIVER: &str = "/sys/bus/platform/drivers/flipper-one-leds";
-
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum Group {
-    Link,
-    Power,
-    Wattmeter,
-}
-
-impl Group {
-    pub const ALL: [Group; 3] = [Group::Link, Group::Power, Group::Wattmeter];
-
-    fn file(self) -> &'static str {
-        match self {
-            Group::Link => "link_brightness",
-            Group::Power => "power_brightness",
-            Group::Wattmeter => "wattmeter_brightness",
-        }
-    }
-
-    fn index(self) -> usize {
-        self as usize
-    }
-}
-
-fn device() -> Option<PathBuf> {
-    std::fs::read_dir(DRIVER)
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .find(|p| p.join(Group::Link.file()).exists())
-}
-
-pub fn available() -> bool {
-    device().is_some()
-}
-
-pub fn read(group: Group) -> Option<u8> {
-    if let Some(v) = writer().held.lock().unwrap().values[group.index()] {
-        return Some(v);
-    }
-    let text = std::fs::read_to_string(device()?.join(group.file())).ok()?;
-    text.trim().parse().ok()
-}
-
-pub fn set(group: Group, value: u8) {
-    let w = writer();
-    w.held.lock().unwrap().values[group.index()] = Some(value);
-    w.wake.notify_one();
-}
-
-pub fn raw(percent: u8) -> u8 {
-    ((u32::from(percent.min(100)) * 255 + 50) / 100) as u8
-}
-
-pub fn percent(raw: u8) -> u8 {
-    ((u32::from(raw) * 100 + 127) / 255) as u8
-}
-
-pub const STEPS: [u8; 12] = [0, 5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
-
-pub fn step(raw_now: u8, up: bool) -> u8 {
-    let steps = STEPS.iter().map(|&p| raw(p));
-    if up {
-        steps.into_iter().find(|&s| s > raw_now).unwrap_or(raw_now)
-    } else {
-        steps.rev().find(|&s| s < raw_now).unwrap_or(raw_now)
-    }
-}
-
-pub fn label(raw: u8) -> String {
-    if raw == 0 {
-        "Off".into()
-    } else {
-        format!("{}%", percent(raw))
-    }
-}
-
-struct Held {
-    values: [Option<u8>; 3],
-}
-
-struct Writer {
-    held: Mutex<Held>,
-    wake: Condvar,
-}
-
-fn writer() -> &'static Writer {
-    static WRITER: OnceLock<Writer> = OnceLock::new();
-    let mut fresh = false;
-    let w = WRITER.get_or_init(|| {
-        fresh = true;
-        Writer { held: Mutex::new(Held { values: [None; 3] }), wake: Condvar::new() }
-    });
-    if fresh {
-        thread::spawn(move || flush(w));
-    }
-    w
-}
-
-fn flush(w: &'static Writer) {
-    let mut held = w.held.lock().unwrap();
-    loop {
-        if held.values.iter().all(Option::is_none) {
-            held = w.wake.wait(held).unwrap();
-            continue;
-        }
-        let values = held.values;
-        drop(held);
-        let dir = device();
-        for (group, value) in Group::ALL.into_iter().zip(values) {
-            let (Some(v), Some(dir)) = (value, &dir) else { continue };
-            if let Err(e) = crate::system::write_sysfs(&dir.join(group.file()), &v.to_string()) {
-                eprintln!("leds           {e}");
-            }
-        }
-        held = w.held.lock().unwrap();
-        for (slot, written) in held.values.iter_mut().zip(values) {
-            if *slot == written {
-                *slot = None;
-            }
-        }
-    }
-}
 
 // ── CardputerZero Hardware, Backlight, M5IOE1 Rails & Kali Helpers ─────────
 
@@ -831,36 +705,6 @@ pub mod cz {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn steps_are_tenths() {
-        let mut at = 0;
-        let mut seen = vec![label(at)];
-        while step(at, true) != at {
-            at = step(at, true);
-            seen.push(label(at));
-        }
-        assert_eq!(
-            seen,
-            ["Off", "5%", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%"]
-        );
-        assert_eq!(at, 255);
-        assert_eq!(step(0, false), 0);
-    }
-
-    #[test]
-    fn off_step_value_moves_to_the_next_step() {
-        assert_eq!(label(140), "55%");
-        assert_eq!(label(step(140, true)), "60%");
-        assert_eq!(label(step(140, false)), "50%");
-    }
-
-    #[test]
-    fn round_trips() {
-        for p in STEPS {
-            assert_eq!(percent(raw(p)), p);
-        }
-    }
 
     #[test]
     fn dark_time_json_round_trips_preserving_other_keys() {

@@ -1,4 +1,4 @@
-//! USB & Bluetooth HID Deck for M5Stack CardputerZero.
+//! USB & Bluetooth HID Deck (`kali-usb-deck --bt-hid`) for M5Stack CardputerZero.
 //!
 //! Forwards CardputerZero's physical 46-key keyboard (`a-z`, `A-Z`, `0-9`, `Sym`
 //! symbols, `Ctrl` chords, `Enter`, `Backspace`, `Delete`, and `Fn+Arrows`) directly
@@ -14,13 +14,12 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use flipctl_app::{EvdevSource, Haptic, Key, StatusSource, Touch, TouchpadSource, TypedEvent};
+use flipctl_app::{EvdevSource, Key, StatusSource, Touch, TouchpadSource, TypedEvent};
 use slint::ComponentHandle;
 
-use crate::bt::Bluetooth;
-use crate::usb::Usb;
-
-slint::include_modules!();
+use self::bt::Bluetooth;
+use self::usb::Usb;
+use crate::flipctl_pages::{BtHidWindow, FlipperTheme, PanelStatus};
 
 const TAP: Duration = Duration::from_millis(250);
 const TAP_TRAVEL: i32 = 40;
@@ -43,7 +42,6 @@ struct State {
     bt: Option<Bluetooth>,
     ev: Option<EvdevSource>,
     pad: Option<TouchpadSource>,
-    buzz: Option<Haptic>,
     pointer: hid::Pointer,
     stroke: Option<Stroke>,
     /// False = physical QWERTY keyboard forwarding; true = Mouse + Media mode.
@@ -66,7 +64,6 @@ impl State {
             bt: None,
             ev,
             pad: TouchpadSource::open().ok(),
-            buzz: Haptic::open().ok(),
             pointer: hid::Pointer::default(),
             stroke: None,
             to_host: false,
@@ -100,13 +97,6 @@ impl State {
         } else {
             "Ready for physical keystrokes".into()
         };
-        if let Some(buzz) = self.buzz.as_mut() {
-            if self.to_host {
-                buzz.play(108, 0);
-            } else {
-                buzz.play(97, 100);
-            }
-        }
     }
 
     fn switch(&mut self) {
@@ -309,7 +299,7 @@ impl State {
     }
 }
 
-fn apply(ui: &AppWindow, s: &State) {
+fn apply(ui: &BtHidWindow, s: &State) {
     ui.set_to_host(s.to_host);
     ui.set_link(s.link_name().as_str().into());
     ui.set_state(s.state.as_str().into());
@@ -317,7 +307,6 @@ fn apply(ui: &AppWindow, s: &State) {
     ui.set_switch_hint(s.switch_hint().into());
 }
 
-/// Web Remote / Wayland semantic key fallback. Returns false when the app should close.
 fn key(s: &mut State, key: Key, down: bool) -> bool {
     if !down {
         return true;
@@ -354,8 +343,10 @@ fn key(s: &mut State, key: Key, down: bool) -> bool {
     true
 }
 
-fn main() -> Result<(), slint::PlatformError> {
-    let ui = AppWindow::new()?;
+pub fn run() -> Result<(), slint::PlatformError> {
+    let ui = BtHidWindow::new()?;
+    let mut cur_theme = flipctl_app::theme_choice::load();
+    flipctl_app::apply_slint_palette!(ui.global::<FlipperTheme>(), cur_theme.palette());
     let state = Rc::new(RefCell::new(State::new()));
     apply(&ui, &state.borrow());
 
@@ -380,6 +371,11 @@ fn main() -> Result<(), slint::PlatformError> {
             apply(&ui, &s);
         }
         if let Some(now) = status.poll() {
+            let next_theme = flipctl_app::theme_choice::load();
+            if next_theme != cur_theme {
+                cur_theme = next_theme;
+                flipctl_app::apply_slint_palette!(ui.global::<FlipperTheme>(), cur_theme.palette());
+            }
             flipctl_app::apply_status!(&ui, PanelStatus, now);
         }
     });
@@ -403,43 +399,16 @@ fn main() -> Result<(), slint::PlatformError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flipctl_app::theme;
-    use flipper_ui::slint_render::{render_frame, FlipperSlintPlatform};
-    use slint::platform::software_renderer::MinimalSoftwareWindow;
 
-    fn panel() -> Rc<MinimalSoftwareWindow> {
-        thread_local! {
-            static WINDOW: Rc<MinimalSoftwareWindow> = FlipperSlintPlatform::install();
-        }
-        WINDOW.with(Rc::clone)
-    }
-
-    fn shot(name: &str, s: &State) -> Vec<u8> {
-        let window = panel();
-        let ui = AppWindow::new().expect("create AppWindow");
+    fn shot(s: &State) -> Vec<u8> {
+        let window = flipctl_app::render::panel();
+        let ui = BtHidWindow::new().expect("create BtHidWindow");
+        let cur = flipctl_app::theme_choice::load();
+        flipctl_app::apply_slint_palette!(ui.global::<FlipperTheme>(), cur.palette());
         apply(&ui, s);
         ui.show().expect("show");
-        slint::platform::update_timers_and_animations();
-        let raw = render_frame(&window).expect("frame");
-        let mut frame = Vec::with_capacity(raw.len() * 3);
-        for px in &raw {
-            let (r, g, b) = px.to_rgb8();
-            frame.extend_from_slice(&[r, g, b]);
-        }
-        drop(ui);
-        if std::env::var_os("HID_RENDER").is_some() {
-            let dir = std::path::Path::new("target/render");
-            std::fs::create_dir_all(dir).expect("create target/render");
-            let file = std::fs::File::create(dir.join(format!("{name}.png"))).expect("png");
-            let mut enc = png::Encoder::new(
-                std::io::BufWriter::new(file),
-                u32::from(theme::PANEL_W),
-                u32::from(theme::PANEL_H),
-            );
-            enc.set_color(png::ColorType::Rgb);
-            enc.set_depth(png::BitDepth::Eight);
-            enc.write_header().expect("header").write_image_data(&frame).expect("data");
-        }
+        let frame = flipctl_app::render::frame(&window);
+        assert_eq!(frame.len(), 320 * 170 * 3);
         frame
     }
 
@@ -451,15 +420,15 @@ mod tests {
         s.state = "ready".into();
         assert!(s.handle_typed(TypedEvent::Char('k')));
         assert_eq!(s.last_sent, "Sent: 'k'");
-        shot("keys", &s);
+        shot(&s);
         assert!(s.handle_typed(TypedEvent::F6));
         assert!(s.to_host);
         s.link = Link::Bluetooth;
         s.state = "waiting".into();
-        shot("host", &s);
+        shot(&s);
         s.to_host = false;
         s.state = "failed".into();
-        shot("failed", &s);
+        shot(&s);
         assert!(!s.handle_typed(TypedEvent::Esc));
     }
 }

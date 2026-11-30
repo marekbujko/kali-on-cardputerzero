@@ -3,4 +3,4 @@
 # name = "System Monitor"
 # runtime = ""
 # ///
-exec /usr/bin/flipctl-sysmon
+exec /usr/bin/kali-usb-deck --sysmon

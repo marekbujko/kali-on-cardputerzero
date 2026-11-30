@@ -1,13 +1,5 @@
-//! What the machine is doing: four pages, drawn by the app itself.
-//!
-//! Three of them are lists of rows and the fourth is a picture. The rows go into
-//! flipctl's detail body and the picture into its canvas body, both from the
-//! framework in crates/flipctl-app, so a gauge here is the gauge Settings draws.
-//! The picture is painted with the same primitives and fonts, into a panel-sized
-//! greyscale surface this app owns.
-//!
-//! Everything on screen comes out of /proc and /sys: no daemon, no sampling
-//! thread, one read of each file a second.
+//! System Monitor (`kali-usb-deck --sysmon`): four live pages (CPU, Memory, Graph, Procs)
+//! read directly from `/proc` and `/sys` once per second.
 
 use std::time::{Duration, Instant};
 
@@ -15,37 +7,20 @@ use flipctl_app::paint::Surface;
 use flipctl_app::{theme, Key, StatusSource};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
-slint::include_modules!();
+use crate::flipctl_pages::{CanvasText, DetailRow, FlipperTheme, PanelStatus, SysmonWindow};
 
-/// How often the numbers are re-read, and so how much time one column of the
-/// graph stands for.
 const TICK: Duration = Duration::from_secs(1);
-
-/// Columns of history the graphs hold: 320px panel, frames inset 2px on each
-/// edge with a 1px border -> 314 samples (~5 minutes at 1 sample/sec).
 const HISTORY: usize = theme::PANEL_W as usize - 6;
-
-/// Rows a list body shows at once.
 const WINDOW: usize = theme::count::DETAIL_VISIBLE_ROWS_BARE as usize;
-
 const PANEL_W: usize = theme::PANEL_W as usize;
-/// The system's status bar owns the rows above this, and its soft buttons the
-/// bottom 14, which is what the graphs are laid out inside.
 const TOP: usize = 13;
-
-// ── /proc ──────────────────────────────────────────────────────────────────
 
 fn read(path: &str) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
 }
 
-/// One reading of every core's busy and total jiffies.
-///
-/// Jiffies since boot, which say nothing on their own: a load is the difference
-/// between two readings, which is why these are kept rather than used.
 #[derive(Clone, Default)]
 struct Cpu {
-    /// Index 0 is the "cpu" aggregate line, the rest are the cores in order.
     busy: Vec<u64>,
     total: Vec<u64>,
 }
@@ -66,8 +41,6 @@ fn read_cpu() -> Cpu {
             continue;
         }
         let total: u64 = fields.iter().sum();
-        // Idle and iowait are both the core having nothing to do; every other
-        // field is work of some kind, steal and guest included.
         let idle = fields[3] + fields[4];
         cpu.busy.push(total - idle);
         cpu.total.push(total);
@@ -75,7 +48,6 @@ fn read_cpu() -> Cpu {
     cpu
 }
 
-/// Busy share per entry between two readings, as whole percentages.
 fn load(now: &Cpu, before: &Cpu) -> Vec<i32> {
     now.busy
         .iter()
@@ -95,7 +67,6 @@ fn load(now: &Cpu, before: &Cpu) -> Vec<i32> {
         .collect()
 }
 
-/// What /proc/meminfo says, in kB, by the names it uses.
 fn meminfo() -> Vec<(String, u64)> {
     read("/proc/meminfo")
         .lines()
@@ -111,11 +82,6 @@ fn field(info: &[(String, u64)], name: &str) -> u64 {
     info.iter().find(|(n, _)| n == name).map_or(0, |(_, v)| *v)
 }
 
-/// kB as a person reads a size, to one decimal where that helps.
-///
-/// Decimal: 1 G is 10^9 bytes, which is what a desktop's system monitor says about
-/// the same machine. procfs counts its kB as 1024 bytes, so the conversion goes
-/// through bytes rather than dividing the kB figure by 1000.
 fn size(kb: u64) -> String {
     let bytes = kb as f64 * 1024.0;
     if bytes >= 1e9 {
@@ -127,10 +93,6 @@ fn size(kb: u64) -> String {
     }
 }
 
-/// Every thermal zone the kernel exposes, by its own name.
-///
-/// Read fresh each tick rather than enumerated once: a zone can appear when a
-/// driver loads, and the cost is a handful of small reads.
 fn temperatures() -> Vec<(String, i32)> {
     let mut out = Vec::new();
     let Ok(entries) = std::fs::read_dir("/sys/class/thermal") else {
@@ -159,7 +121,6 @@ fn temperatures() -> Vec<(String, i32)> {
     out
 }
 
-/// One process, and enough of its /proc/<pid>/stat to charge it for CPU time.
 #[derive(Clone)]
 struct Proc {
     pid: u32,
@@ -182,23 +143,14 @@ fn processes() -> Vec<Proc> {
             continue;
         };
         let stat = read(&format!("/proc/{pid}/stat"));
-        // The command is in parentheses and can itself contain spaces and
-        // parentheses, so the fields after it are found from the last ')' rather
-        // than by splitting the whole line.
         let (Some(open), Some(close)) = (stat.find('('), stat.rfind(')')) else {
             continue;
         };
         let name = stat[open + 1..close].to_string();
         let rest: Vec<&str> = stat[close + 1..].split_whitespace().collect();
-        // stat's fields are 1-based and comm is field 2, so utime (14) and stime
-        // (15) are the 11th and 12th of what follows, and rss (24) the 21st.
         if rest.len() < 22 {
             continue;
         }
-        // Kernel threads out: sugov, kworker, ksoftirqd and the rest are the kernel's
-        // own business, they have no memory a person can read as theirs, and they push
-        // the processes somebody might actually recognise off a five-row page. The flag
-        // is field 9 of stat, so no second file has to be opened to ask.
         const PF_KTHREAD: u64 = 0x0020_0000;
         if rest[6].parse::<u64>().unwrap_or(0) & PF_KTHREAD != 0 {
             continue;
@@ -216,18 +168,15 @@ fn processes() -> Vec<Proc> {
     out
 }
 
-// ── the state the screens read ─────────────────────────────────────────────
-
 #[derive(Copy, Clone, PartialEq)]
-enum Page {
+enum View {
     Cpu,
     Memory,
     Graph,
     Procs,
 }
 
-impl Page {
-    /// The next page to the right, wrapping.
+impl View {
     fn next(self) -> Self {
         match self {
             Self::Cpu => Self::Memory,
@@ -248,34 +197,25 @@ impl Page {
 }
 
 struct Monitor {
-    page: Page,
-    /// How many rows the page last drew, so a key knows where the end is.
+    page: View,
     rows_last: usize,
-    /// First row shown. A detail page draws no selector, so the keys move the window
-    /// itself: a selection nobody can see meant seven presses did nothing at all and
-    /// the scrollbar sat still until the eighth.
     scroll: usize,
     cpu: Cpu,
-    /// Busy share per core, aggregate first, from the last two readings.
     loads: Vec<i32>,
     mem: Vec<(String, u64)>,
     temps: Vec<(String, i32)>,
     procs: Vec<Proc>,
-    /// Share of the whole machine per process since the last reading, by pid.
     proc_load: Vec<(u32, String, i32, u64)>,
-    /// The graphs' columns, oldest first.
     cpu_history: Vec<i32>,
     mem_history: Vec<i32>,
-    /// Ticks per second, for charging processes their share.
     hz: u64,
-    /// How many cores those ticks are spread across.
     cores: u64,
 }
 
 impl Monitor {
     fn new() -> Self {
         Self {
-            page: Page::Cpu,
+            page: View::Cpu,
             rows_last: 0,
             scroll: 0,
             cpu: read_cpu(),
@@ -286,14 +226,11 @@ impl Monitor {
             proc_load: Vec::new(),
             cpu_history: Vec::new(),
             mem_history: Vec::new(),
-            // USER_HZ, which the kernel fixes at 100 on every architecture Linux
-            // reports jiffies in. sysconf would be a libc call for a constant.
             hz: 100,
             cores: std::thread::available_parallelism().map_or(1, |n| n.get() as u64),
         }
     }
 
-    /// Re-read everything and fold the readings into the histories.
     fn tick(&mut self, elapsed: Duration) {
         let cpu = read_cpu();
         self.loads = load(&cpu, &self.cpu);
@@ -302,12 +239,7 @@ impl Monitor {
         self.temps = temperatures();
 
         let procs = processes();
-        // A process is charged the jiffies it gained as a share of the whole machine,
-        // so the column adds up to what the CPU page reports and nothing reads over
-        // 100. `top` divides by one core instead, which is why a busy thread there
-        // says 100% on a machine that is one eighth busy.
-        let span =
-            (elapsed.as_secs_f64() * self.hz as f64 * self.cores as f64).max(1.0);
+        let span = (elapsed.as_secs_f64() * self.hz as f64 * self.cores as f64).max(1.0);
         let mut charged: Vec<(u32, String, i32, u64)> = procs
             .iter()
             .filter_map(|p| {
@@ -321,8 +253,6 @@ impl Monitor {
                 ))
             })
             .collect();
-        // Busiest first, and memory decides ties: at idle every process has
-        // gained nothing, and a list ordered by pid then tells you nothing.
         charged.sort_by(|a, b| b.2.cmp(&a.2).then(b.3.cmp(&a.3)));
         self.proc_load = charged;
         self.procs = procs;
@@ -331,7 +261,6 @@ impl Monitor {
         self.push(cpu_now);
     }
 
-    /// Fold this tick's readings onto the graphs.
     fn push(&mut self, cpu_now: i32) {
         let total = field(&self.mem, "MemTotal");
         let available = field(&self.mem, "MemAvailable");
@@ -362,19 +291,13 @@ impl Monitor {
     }
 }
 
-
-// ── the pages, which the app draws ─────────────────────────────────────────
-
-/// One row of a page: a label and a value, a bar, or a rule between sections.
 enum Row {
     Pair(String, String),
-    /// Label and fill.
     Gauge(String, i32),
     Divider,
 }
 
 impl Row {
-    /// The row as the detail body takes it: kind 0 a pair, 1 a divider, 2 a gauge.
     fn placed(&self) -> DetailRow {
         match self {
             Row::Pair(label, value) => DetailRow {
@@ -402,12 +325,8 @@ impl Row {
     }
 }
 
-/// The soft buttons, the same on every page so the app is one press from any of
-/// its views. The page you are on is not offered again. The middle slot is the
-/// Power key and carries nothing, here as everywhere; closing is the Back key's,
-/// which flipctl answers itself.
-fn buttons(page: Page) -> Vec<SharedString> {
-    let label = |want: Page, text: &str| {
+fn buttons(page: View) -> Vec<SharedString> {
+    let label = |want: View, text: &str| {
         if page == want {
             SharedString::new()
         } else {
@@ -415,11 +334,11 @@ fn buttons(page: Page) -> Vec<SharedString> {
         }
     };
     vec![
-        label(Page::Cpu, "CPU"),
-        label(Page::Memory, "Mem"),
+        label(View::Cpu, "CPU"),
+        label(View::Memory, "Mem"),
         SharedString::new(),
-        label(Page::Graph, "Graph"),
-        label(Page::Procs, "Procs"),
+        label(View::Graph, "Graph"),
+        label(View::Procs, "Procs"),
     ]
 }
 
@@ -429,9 +348,6 @@ fn cpu_rows(m: &Monitor) -> (String, Vec<Row>) {
         .iter()
         .skip(1)
         .enumerate()
-        // Short labels on purpose: the bar starts clear of its label, so a label
-        // carrying the reading would move the bar every second. The reading goes
-        // in the title, where it holds still.
         .map(|(i, pct)| Row::Gauge(format!("C{i}"), *pct))
         .collect();
     (format!("CPU {}%", m.total_load()), rows)
@@ -451,8 +367,6 @@ fn memory_rows(m: &Monitor) -> (String, Vec<Row>) {
     if swap_total > 0 {
         rows.push(Row::Gauge("Swap".into(), (swap_used * 100 / swap_total) as i32));
     } else {
-        // Said rather than left out: an absent swap row reads as a screen that
-        // forgot to look.
         rows.push(Row::Pair("Swap".into(), "none".into()));
     }
     rows.push(Row::Divider);
@@ -484,9 +398,6 @@ fn procs_rows(m: &Monitor) -> (String, Vec<Row>) {
     (format!("Processes {}", m.procs.len()), rows)
 }
 
-// ── the graphs, which the app paints itself ────────────────────────────────
-
-/// The two frames: label row, then the graph under it (sized for 320x170).
 const CPU_LABEL_Y: i32 = TOP as i32;
 const CPU_GRAPH_Y: i32 = TOP as i32 + 11;
 const GRAPH_H: i32 = 56;
@@ -495,12 +406,7 @@ const MEM_GRAPH_Y: i32 = MEM_LABEL_Y + 11;
 const GRAPH_X: i32 = 2;
 const GRAPH_W: i32 = PANEL_W as i32 - 2 * GRAPH_X;
 
-/// One history, as a column per sample filled from the bottom.
-///
-/// Newest at the right, which is the way every graph of this kind reads, and a
-/// history shorter than the frame leaves the left end empty rather than
-/// stretching: the graph is a record of time, so a column has to mean the same
-/// span wherever it sits.
+#[allow(clippy::too_many_arguments)]
 fn graph(
     surface: &mut Surface,
     x: i32,
@@ -527,7 +433,6 @@ fn graph(
     }
 }
 
-/// The graph page: the two pictures, and the readings that label them.
 fn graph_page(m: &Monitor) -> (slint::Image, Vec<CanvasText>) {
     let pal = flipctl_app::theme_choice::load().palette();
     let rgb = |(r, g, b): (u8, u8, u8)| flipctl_app::pixel::Gray8::from_rgb(r, g, b);
@@ -557,23 +462,21 @@ fn graph_page(m: &Monitor) -> (slint::Image, Vec<CanvasText>) {
     (flipctl_app::picture(&surface), texts)
 }
 
-/// Put the current page on screen.
-fn draw(ui: &AppWindow, m: &mut Monitor) {
+fn draw(ui: &SysmonWindow, m: &mut Monitor) {
     ui.set_buttons(ModelRc::new(VecModel::from(buttons(m.page))));
-    ui.set_graph(m.page == Page::Graph);
-    if m.page == Page::Graph {
+    ui.set_graph(m.page == View::Graph);
+    if m.page == View::Graph {
         let (picture, texts) = graph_page(m);
         ui.set_picture(picture);
         ui.set_texts(ModelRc::new(VecModel::from(texts)));
         return;
     }
     let (title, rows) = match m.page {
-        Page::Cpu => cpu_rows(m),
-        Page::Memory => memory_rows(m),
-        Page::Procs => procs_rows(m),
-        Page::Graph => unreachable!("the picture is drawn above"),
+        View::Cpu => cpu_rows(m),
+        View::Memory => memory_rows(m),
+        View::Procs => procs_rows(m),
+        View::Graph => unreachable!("the picture is drawn above"),
     };
-    // The body shows a window of the rows, and the keys move it directly.
     m.rows_last = rows.len();
     m.scroll = m.scroll.min(rows.len().saturating_sub(WINDOW));
     let offset = m.scroll;
@@ -584,8 +487,8 @@ fn draw(ui: &AppWindow, m: &mut Monitor) {
     )));
 }
 
-fn main() -> Result<(), slint::PlatformError> {
-    let ui = AppWindow::new()?;
+pub fn run() -> Result<(), slint::PlatformError> {
+    let ui = SysmonWindow::new()?;
     let mut cur_theme = flipctl_app::theme_choice::load();
     flipctl_app::apply_slint_palette!(ui.global::<FlipperTheme>(), cur_theme.palette());
     let mut m = Monitor::new();
@@ -637,31 +540,23 @@ fn main() -> Result<(), slint::PlatformError> {
         let mut m = pressed.borrow_mut();
         let was = m.page;
         match key {
-            // Back, which flipctl keeps for itself when it hosts the app: hosted, this
-            // arm never runs and leaving is flipctl's.
             Key::Back => {
                 let _ = slint::quit_event_loop();
                 return;
             }
-            Key::Escape => m.page = Page::Cpu,
-            Key::View => m.page = Page::Memory,
-            Key::Edit => m.page = Page::Graph,
-            Key::Run => m.page = Page::Procs,
-            // Left and right walk the same four pages, for a hand that is already
-            // on the D-pad.
+            Key::Escape => m.page = View::Cpu,
+            Key::View => m.page = View::Memory,
+            Key::Edit => m.page = View::Graph,
+            Key::Run => m.page = View::Procs,
             Key::Right => m.page = m.page.next(),
             Key::Left => m.page = m.page.previous(),
             Key::Down => {
-                // Bounded here as well as when drawing: a scroll that ran past the end
-                // made Up look dead for as many presses as it had overshot.
                 let last = m.rows_last.saturating_sub(WINDOW);
                 m.scroll = (m.scroll + 1).min(last);
             }
             Key::Up => m.scroll = m.scroll.saturating_sub(1),
             _ => return,
         }
-        // Each page has its own list, so a scroll carried across would land somewhere
-        // arbitrary.
         if m.page != was {
             m.scroll = 0;
         }
@@ -669,4 +564,28 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     ui.run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sysmon_renders_detail_and_graph_pages() {
+        let window = flipctl_app::render::panel();
+        let ui = SysmonWindow::new().expect("create SysmonWindow");
+        let cur = flipctl_app::theme_choice::load();
+        flipctl_app::apply_slint_palette!(ui.global::<FlipperTheme>(), cur.palette());
+        let mut m = Monitor::new();
+        m.tick(Duration::from_millis(50));
+        draw(&ui, &mut m);
+        ui.show().expect("show");
+        let frame = flipctl_app::render::frame(&window);
+        assert_eq!(frame.len(), 320 * 170 * 3);
+
+        m.page = View::Graph;
+        draw(&ui, &mut m);
+        let graph_frame = flipctl_app::render::frame(&window);
+        assert_eq!(graph_frame.len(), 320 * 170 * 3);
+    }
 }

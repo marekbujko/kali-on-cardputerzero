@@ -5,4 +5,4 @@
 # raw_keyboard = true
 # runtime = ""
 # ///
-exec /usr/bin/flipctl-bt-hid
+exec /usr/bin/kali-usb-deck --bt-hid

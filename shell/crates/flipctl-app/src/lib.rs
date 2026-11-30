@@ -51,12 +51,9 @@ pub use app::{
 pub use ask::{claim, type_text, Typing};
 pub use port::device_port_name;
 
-/// Physical keyboard, touchpad, and haptic motor sources for hosted apps.
+/// Physical keyboard and touchpad sources for hosted apps.
 #[cfg(feature = "device")]
-pub use flipper_ui::{
-    evdev::{EvdevSource, TouchpadSource, TypedEvent},
-    haptic::Haptic,
-};
+pub use flipper_ui::evdev::{EvdevSource, TouchpadSource, TypedEvent};
 
 /// Put a status reading on the panel's bar.
 ///
@@ -209,15 +206,11 @@ macro_rules! attach {
     }};
 }
 
-/// Run an [`App`] on the pages: the whole of an app's `main`.
-///
-/// The build script compiles the pages with `flipctl_app::build::pages()`. Their
-/// generated types are kept in a module of their own, `flipctl_pages`, so they cannot
-/// clash with the app's names or this crate's. A test with the `render` feature can
-/// draw the app as the panel would with `flipctl_pages::shot(app, status)`.
+/// Generate `mod flipctl_pages` without defining `fn main`, for multi-mode hosted binaries
+/// that dispatch custom windows alongside `App` pages.
 #[macro_export]
-macro_rules! main {
-    ($app:expr) => {
+macro_rules! pages {
+    () => {
         mod flipctl_pages {
             slint::include_modules!();
 
@@ -376,7 +369,7 @@ macro_rules! main {
                 )
             }
 
-            /// The app's page as the panel would get it, 256x144 bytes of grey, with
+            /// The app's page as the panel would get it, RGB8 bytes at panel size, with
             /// `status` on the bar.
             #[cfg(test)]
             pub fn shot(app: impl $crate::App, status: $crate::Status) -> Vec<u8> {
@@ -389,6 +382,19 @@ macro_rules! main {
                 $crate::render::frame(&window)
             }
         }
+    };
+}
+
+/// Run an [`App`] on the pages: the whole of an app's `main`.
+///
+/// The build script compiles the pages with `flipctl_app::build::pages()`. Their
+/// generated types are kept in a module of their own, `flipctl_pages`, so they cannot
+/// clash with the app's names or this crate's. A test with the `render` feature can
+/// draw the app as the panel would with `flipctl_pages::shot(app, status)`.
+#[macro_export]
+macro_rules! main {
+    ($app:expr) => {
+        $crate::pages!();
 
         fn main() -> Result<(), slint::PlatformError> {
             flipctl_pages::run($app)

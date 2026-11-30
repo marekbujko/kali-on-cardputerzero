@@ -1,3 +1,3 @@
 fn main() {
-    flipctl_app::build::pages();
+    flipctl_app::build::compile("ui/deck.slint");
 }

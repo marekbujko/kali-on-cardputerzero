@@ -1,16 +1,58 @@
-// USB & Bluetooth HID Deck for M5Stack CardputerZero (320x170).
-//
-// Uses CardputerZero's built-in 46-key physical keyboard directly to send USB-C
-// or Bluetooth LE HID keyboard, mouse, and media reports to a host computer,
-// without an on-screen virtual keyboard.
-import { Shell, PanelStatus } from "@app/shell.slint";
+// Combined Wayland hosted windows for `kali-usb-deck` on CardputerZero (320x170):
+//   - `Page`: standard menu / detail / log / canvas pages for Kali tactical tools
+//   - `SysmonWindow`: live CPU, memory, thermal, process, and 5-minute graph monitor
+//   - `BtHidWindow`: physical 46-key USB-C + Bluetooth LE HID keyboard & mouse deck
+import {
+    Page,
+    FlipperTheme,
+    AppKeys,
+    PanelStatus,
+    DetailRow,
+    ListItem,
+    CanvasText,
+} from "@app/pages.slint";
+import { Shell } from "@app/shell.slint";
+import { DetailBody } from "@flipctl/detail.slint";
+import { CanvasBody } from "@flipctl/canvas.slint";
 import { SelectorFrame } from "@flipctl/frame.slint";
 import { StatusBar } from "@flipctl/statusbar.slint";
-import { FlipperTheme } from "@theme";
 
-export { PanelStatus }
+export { Page, FlipperTheme, AppKeys, PanelStatus, DetailRow, ListItem, CanvasText }
 
-export component AppWindow inherits Shell {
+export component SysmonWindow inherits Shell {
+    in property <bool> graph;
+    in property <string> heading;
+    in property <[DetailRow]> rows;
+    in property <int> offset;
+    in property <[string]> buttons;
+    in property <int> pressed_slot: -1;
+    in property <image> picture;
+    in property <[CanvasText]> texts;
+
+    callback keyed(string, bool);
+    key(text, down) => {
+        root.keyed(text, down);
+    }
+
+    if !root.graph: DetailBody {
+        rows: root.rows;
+        breadcrumb: root.heading;
+        offset: root.offset;
+        buttons: root.buttons;
+        pressed_slot: root.pressed_slot;
+        fit_gauges: true;
+    }
+
+    if root.graph: CanvasBody {
+        bitmap: root.picture;
+        texts: root.texts;
+        status_bar: true;
+        buttons: root.buttons;
+        pressed_slot: root.pressed_slot;
+    }
+}
+
+export component BtHidWindow inherits Shell {
     in property <bool> to_host;
     in property <string> link;
     in property <string> state;
@@ -42,7 +84,6 @@ export component AppWindow inherits Shell {
         modem_quality: PanelStatus.modem_quality;
     }
 
-    // Top CardputerZero -> Host link badge row (clean Kali Dark frames, no Flipper sprites).
     SelectorFrame {
         x: 8px;
         y: 20px;
@@ -105,7 +146,6 @@ export component AppWindow inherits Shell {
         color: FlipperTheme.black;
     }
 
-    // Live physical-keyboard / mouse HID status card.
     SelectorFrame {
         x: 8px;
         y: 62px;
@@ -158,7 +198,6 @@ export component AppWindow inherits Shell {
         color: FlipperTheme.keycap_dim;
     }
 
-    // Bottom physical-key legend (keeps digits 4..8 free for live typing).
     Text {
         x: 10px;
         y: 148px;

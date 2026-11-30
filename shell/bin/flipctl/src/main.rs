@@ -48,11 +48,6 @@ fn main() -> ExitCode {
 
     let result = if has("--panel") || has("--headless") || has("--wayland") {
         let frames = value("--frames").and_then(|v| v.parse::<u64>().ok());
-        // Set before anything opens a device: the GPU path reads it when it loads
-        // GBM, and the default it probes for is this board's own render node.
-        if let Some(node) = value("--render-node") {
-            std::env::set_var("FLIPCTL_RENDER_NODE", node);
-        }
         panel(
             value("--kms-device").as_deref(),
             frames,
@@ -63,12 +58,6 @@ fn main() -> ExitCode {
             has("--headless"),
             value("--peer"),
             has("--wayland"),
-            // Old kernels are hidden unless asked for: see the boot menu.
-            if has("--all-kernels") {
-                flipper_ui::boot::Kernels::All
-            } else {
-                flipper_ui::boot::Kernels::Modern
-            },
         )
     } else if let Some(path) = value("--png") {
         png(
@@ -157,7 +146,6 @@ usage: czctl [--panel [--kms-device PATH]] [--png PATH]
   --panel        drive the real 320x170 SPI panel and CardputerZero keypad
   --wayland      present to the compositor that owns the panel, and take its keys
   --kms-device   override device autodetection (e.g. /dev/dri/cardputer-zero-internal)
-  --render-node  which GPU to convert app frames with, e.g. /dev/dri/renderD128
   --frames N     exit after N committed frames, reporting timings
   --auto         advance the selection on a timer, so frames are produced
                  without anyone pressing a button
@@ -165,15 +153,13 @@ usage: czctl [--panel [--kms-device PATH]] [--png PATH]
   --remote ADDR  also serve the browser Web KVM, e.g. [::]:8899
   --headless     serve the browser view only: no KMS, no hardware buttons
   --peer H:P     a host:port peer for side-by-side frame comparison (/compare)
-  --all-kernels  list every boot entry, including kernels older than the menu
-                 shows by default
   --assets DIR   where remote Web KVM assets live (/usr/share/czctl/assets/remote)
-  --png PATH     render one frame headlessly and write an 8-bit greyscale PNG
-  --screen NAME  with --png, render a menu level: main, network, settings or leds;
-                 a detail screen by name (system, ethernet, routing, disk,
-                 battery, modem, update); or manager and manager-info
+  --png PATH     render one frame headlessly and write a PNG
+  --screen NAME  with --png, render a menu level (main, kali, hardware, network,
+                 settings), a detail screen (system, ethernet, routing, disk,
+                 battery, profile), or manager / manager-info / manager-install
   --select N     with --screen, which row is selected
-  --modal        with --png, draw the airplane-block dialog over the screen
+  --modal        with --png, draw a sample modal dialog over the screen
   --press SLOT   with --png, draw soft slot SLOT in its pressed state. The real
                  flash is 30ms, too brief to catch over the remote view
 
@@ -186,7 +172,7 @@ Switches read from the environment, all off unless set:
 mod demo {
     use std::path::Path;
 
-    use flipper_ui::leds::{cz, Group};
+    use flipper_ui::leds::cz;
     use flipper_ui::ui::{ListItem, Root};
 
     pub fn labels(list: &[&str]) -> slint::ModelRc<slint::SharedString> {
@@ -247,12 +233,8 @@ mod demo {
         menu.rows
             .iter()
             .filter(|r| match r.act {
-                Act::Boot | Act::Detail(Detail::Update) => flipper_ui::boot::available(),
                 Act::Detail(Detail::Profile) => flipper_ui::profile_update::available(),
-                Act::Apps | Act::Manager | Act::HostApp(_) => can_host_apps(),
-                Act::Detail(Detail::Modem) => flipper_ui::sysinfo::modem_present(),
-                Act::Flipctl2 => flipper_ui::old_flipctl_loader::available(),
-                Act::Sub(m) if std::ptr::eq(m, &LEDS) => flipper_ui::leds::available(),
+                Act::Apps | Act::Store | Act::Manager | Act::HostApp(_) => can_host_apps(),
                 Act::FbApp { check_bin: Some(p), .. }
                     if Path::new("/usr/share/APPLaunch").exists() =>
                 {
@@ -306,15 +288,13 @@ mod demo {
         Sub(&'static Menu),
         Airplane,
         Apps,
+        Store,
         Manager,
         HostApp(&'static str),
         Reboot,
         Shutdown,
         Detail(Detail),
-        Boot,
         Wifi,
-        UsbPower,
-        Led(Group),
         Theme,
         AppScale,
         Backlight,
@@ -332,8 +312,6 @@ mod demo {
             args: &'static [&'static str],
             check_bin: Option<&'static str>,
         },
-        Flipctl2,
-        Unported,
         Nothing,
     }
 
@@ -344,8 +322,6 @@ mod demo {
         Routing,
         Disk,
         Battery,
-        Modem,
-        Update,
         Profile,
         Revisions,
     }
@@ -358,8 +334,6 @@ mod demo {
                 Detail::Routing => "Routing info",
                 Detail::Disk => "Disk info",
                 Detail::Battery => "Battery info",
-                Detail::Modem => "5G Modem",
-                Detail::Update => "Reinstall Kali CZ",
                 Detail::Profile => "Update Kali CZ",
                 Detail::Revisions => "Software Revisions",
             }
@@ -371,9 +345,6 @@ mod demo {
         None,
         Airplane,
         Wifi,
-        ModemBlocked,
-        UsbPower,
-        Led(Group),
         Theme,
         AppScale,
         Backlight,
@@ -436,7 +407,6 @@ mod demo {
             Row { label: "USB-C OTG Mux", icon: 0, frames: 1, stat: Stat::Rail(cz::Rail::UsbMux), act: Act::Rail(cz::Rail::UsbMux) },
             Row { label: "14P Cap UART", icon: 0, frames: 1, stat: Stat::CapUart, act: Act::CapUart },
             Row { label: "IR Transceiver", icon: 0, frames: 1, stat: Stat::None, act: Act::HostApp("ir-arsenal") },
-            Row { label: "Voice Recorder", icon: 0, frames: 1, stat: Stat::None, act: Act::HostApp("voice-recorder") },
             Row { label: "BT/USB HID Pad", icon: 0, frames: 1, stat: Stat::None, act: Act::HostApp("bt-hid-remote") },
             Row { label: "M5 Launcher & Store", icon: 0, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch", args: &[], check_bin: Some("/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch") } },
             Row { label: "Camera (IMX219)", icon: 0, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/bin/camera_app", args: &[], check_bin: Some("/usr/bin/camera_app") } },
@@ -464,7 +434,6 @@ mod demo {
             Row { label: "Ethernet / OTG", icon: 13, frames: 1, stat: Stat::None, act: Act::Detail(Detail::Ethernet) },
             Row { label: "Routing info", icon: 10, frames: 1, stat: Stat::None, act: Act::Detail(Detail::Routing) },
             Row { label: "USB OTG Gadget", icon: 13, frames: 1, stat: Stat::UsbGadget, act: Act::UsbGadget },
-            Row { label: "5G Modem", icon: 11, frames: 1, stat: Stat::ModemBlocked, act: Act::Detail(Detail::Modem) },
         ],
     };
 
@@ -497,26 +466,14 @@ mod demo {
             Row { label: "Web KVM (:8899)", icon: 0, frames: 1, stat: Stat::WebKvm, act: Act::WebKvm },
             Row { label: "HDMI Desktop", icon: 0, frames: 1, stat: Stat::HdmiMode, act: Act::HdmiMode },
             Row { label: "USB OTG Gadget", icon: 0, frames: 1, stat: Stat::UsbGadget, act: Act::UsbGadget },
-            Row { label: "LED Brightness", icon: 0, frames: 1, stat: Stat::None, act: Act::Sub(&LEDS) },
             Row { label: "App Manager", icon: 0, frames: 1, stat: Stat::None, act: Act::Manager },
-            Row { label: "OS Profiles", icon: 0, frames: 1, stat: Stat::None, act: Act::Boot },
             Row { label: "Open M5 Launcher", icon: 0, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch", args: &[], check_bin: Some("/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch") } },
             Row { label: "Reboot", icon: 0, frames: 1, stat: Stat::None, act: Act::Reboot },
             Row { label: "Shutdown", icon: 0, frames: 1, stat: Stat::None, act: Act::Shutdown },
         ],
     };
 
-    #[rustfmt::skip]
-    pub static LEDS: Menu = Menu {
-        title: "LED Brightness",
-        rows: &[
-            Row { label: "Link", icon: 0, frames: 1, stat: Stat::Led(Group::Link), act: Act::Led(Group::Link) },
-            Row { label: "Power", icon: 0, frames: 1, stat: Stat::Led(Group::Power), act: Act::Led(Group::Power) },
-            Row { label: "Wattmeter", icon: 0, frames: 1, stat: Stat::Led(Group::Wattmeter), act: Act::Led(Group::Wattmeter) },
-        ],
-    };
-
-    /// Main menu combining Kali Linux (primary), CardputerZero HW, and Flipper One features.
+    /// Main menu combining Kali Linux (primary), CardputerZero HW, and Flipper One App Store.
     #[rustfmt::skip]
     pub static MAIN: Menu = Menu {
         title: "",
@@ -525,8 +482,8 @@ mod demo {
             Row { label: "Cardputer HW", icon: 1, frames: 1, stat: Stat::None, act: Act::Sub(&HARDWARE) },
             Row { label: "Network", icon: 5, frames: 10, stat: Stat::None, act: Act::Sub(&NETWORK) },
             Row { label: "Apps", icon: 3, frames: 9, stat: Stat::None, act: Act::Apps },
+            Row { label: "Flipper Store", icon: 3, frames: 9, stat: Stat::None, act: Act::Store },
             Row { label: "M5 Launcher", icon: 3, frames: 9, stat: Stat::None, act: Act::FbApp { prog: "/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch", args: &[], check_bin: Some("/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch") } },
-            Row { label: "OS Profiles", icon: 2, frames: 1, stat: Stat::None, act: Act::Boot },
             Row { label: "Settings", icon: 7, frames: 10, stat: Stat::None, act: Act::Sub(&SETTINGS) },
         ],
     };
@@ -546,14 +503,6 @@ mod demo {
                     net.ssid.clone()
                 }
             }
-            Stat::ModemBlocked => if net.airplane { "Airplane mode" } else { "" }.into(),
-            Stat::UsbPower => flipper_ui::usb_pd::Port::read()
-                .filter(|p| p.powering())
-                .and_then(|p| p.sets.get(p.selected).map(|s| s.short()))
-                .unwrap_or_default(),
-            Stat::Led(group) => flipper_ui::leds::read(*group)
-                .map(|v| format!("< {} >", flipper_ui::leds::label(v)))
-                .unwrap_or_default(),
             Stat::Theme => flipper_ui::theme_choice::status_text(),
             Stat::AppScale => flipper_ui::scale::status_text(),
             Stat::Backlight => cz::backlight_status(),
@@ -571,10 +520,6 @@ mod demo {
 
     fn row_ends(stat: &Stat) -> (bool, bool) {
         match stat {
-            Stat::Led(group) => match flipper_ui::leds::read(*group) {
-                Some(v) => (v == 0, v == u8::MAX),
-                None => (false, false),
-            },
             Stat::Backlight => cz::backlight_ends(),
             Stat::LcdTimeout => cz::lcd_timeout_ends(),
             Stat::Audio => flipper_ui::audio::ends(),
@@ -594,17 +539,13 @@ mod demo {
 mod detail {
     use std::time::Duration;
 
-    use flipper_ui::boot;
-    use flipper_ui::profile_update::{self, Listing, Offer, Profile, Step};
-    use flipper_ui::sysinfo::{self, Battery, Disk, Modem, Route, System};
+    use flipper_ui::profile_update::{self, Channel, Listing, Offer, Profile, Step};
+    use flipper_ui::sysinfo::{self, Battery, Disk, Route, System};
     use flipper_ui::ui::DetailRow;
-    use flipper_ui::update::{self, Channel, Image};
     use flipper_ui::watch::Watch;
 
     use super::demo::Detail;
 
-    /// QMI control device for the cell-identity calls.
-    const QMI_DEV: &str = "/dev/cdc-wdm0";
     fn row(label: &str, value: &str) -> DetailRow {
         DetailRow { kind: 0, label: label.into(), value: value.into(), percent: 0, dim: false }
     }
@@ -834,177 +775,14 @@ mod detail {
     pub enum Live {
         System(Watch<System>),
         Ethernet(Watch<Vec<flipper_ui::sysinfo::Iface>>),
-        /// Not a `Watch`: the kernel says when a route changes, so there is
-        /// nothing to poll. See `route_watch`.
         Routing(flipper_ui::route_watch::RouteWatch),
         Disk(Watch<Disks>),
         Battery(Watch<Battery>),
-        Modem(Watch<Modem>),
-        /// Not a poller either: the channel is a choice, not a measurement, and
-        /// asking what it offers is a read rather than a watch.
-        Update(UpdateScreen),
-        /// Like Update: what update-profile offers is read once, and a run reports
-        /// on a channel of its own.
         Profile(ProfileScreen),
-        /// Not a poller: the installer's record is written once, at install.
         Revisions(sysinfo::Install),
     }
 
-    /// How far an update the user started has got.
-    ///
-    /// There is no `Done`: the last thing a successful update does is hand this
-    /// kernel over to the installer's, so the screen that would show it is gone.
-    /// `Booting` is as far as this ever gets, and seeing it stay is the symptom of
-    /// a kexec that did not take.
-    #[derive(Clone, PartialEq, Eq)]
-    pub enum Applying {
-        No,
-        /// Bytes fetched, and bytes expected when the server said.
-        Fetching(u64, u64),
-        Booting,
-        Failed(String),
-    }
-
-    /// The Update screen: the builds the server has, which channel is showing and
-    /// which of its builds is chosen.
-    ///
-    /// The builds are read once, in a thread, because learning a build's channel
-    /// means fetching that build's own manifest and there are twenty of them. Asking
-    /// as the keys moved is what made this screen freeze for seconds a press.
-    pub struct UpdateScreen {
-        pub channel: Channel,
-        /// Which of `on_channel()` is chosen, an index into that filtered list.
-        pub at: usize,
-        builds: std::cell::RefCell<Option<Result<Vec<Image>, String>>>,
-        loading: std::cell::RefCell<Option<std::sync::mpsc::Receiver<Result<Vec<Image>, String>>>>,
-        dirty: std::cell::Cell<bool>,
-    }
-
-    impl UpdateScreen {
-        fn open() -> Self {
-            let (tx, rx) = std::sync::mpsc::channel();
-            let started = std::thread::Builder::new()
-                .name("update-list".into())
-                .spawn(move || {
-                    let _ = tx.send(update::catalogue(update::DEPTH));
-                })
-                .is_ok();
-            Self {
-                channel: Channel::default(),
-                at: 0,
-                builds: std::cell::RefCell::new(
-                    (!started).then(|| Err("cannot ask the build server".to_string())),
-                ),
-                loading: std::cell::RefCell::new(started.then_some(rx)),
-                dirty: std::cell::Cell::new(true),
-            }
-        }
-
-        /// Take the catalogue if the thread has finished. Called from the loop, which
-        /// is also what asks whether the screen is dirty.
-        fn collect(&self) {
-            let mut loading = self.loading.borrow_mut();
-            let Some(rx) = loading.as_ref() else { return };
-            match rx.try_recv() {
-                Ok(found) => {
-                    *self.builds.borrow_mut() = Some(found);
-                    *loading = None;
-                    self.dirty.set(true);
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
-                Err(_) => {
-                    *self.builds.borrow_mut() = Some(Err("the build server did not answer".into()));
-                    *loading = None;
-                    self.dirty.set(true);
-                }
-            }
-        }
-
-        /// Still waiting on the first read.
-        pub fn loading(&self) -> bool {
-            self.loading.borrow().is_some()
-        }
-
-        /// The builds on the channel showing, newest first.
-        pub fn on_channel(&self) -> Result<Vec<Image>, String> {
-            match self.builds.borrow().as_ref() {
-                None => Ok(Vec::new()),
-                Some(Err(e)) => Err(e.clone()),
-                Some(Ok(all)) => {
-                    Ok(all.iter().filter(|i| i.branch == self.channel.branch()).cloned().collect())
-                }
-            }
-        }
-
-        /// The build the screen is offering, if there is one.
-        pub fn chosen(&self) -> Option<Image> {
-            self.on_channel().ok()?.get(self.at).cloned()
-        }
-
-        /// Move along this channel's builds.
-        pub fn step_version(&mut self, forward: bool) -> bool {
-            let total = self.on_channel().map(|v| v.len()).unwrap_or(0);
-            if total == 0 {
-                return false;
-            }
-            let next = step_index(self.at, total, forward);
-            let moved = next != self.at;
-            self.at = next;
-            self.dirty.set(true);
-            moved
-        }
-
-        /// Next channel, back to its newest build.
-        pub fn step_channel(&mut self) {
-            self.channel = self.channel.step(true);
-            self.at = 0;
-            self.dirty.set(true);
-        }
-
-        /// At the oldest build, where the left chevron goes out.
-        pub fn at_start(&self) -> bool {
-            let total = self.on_channel().map(|v| v.len()).unwrap_or(0);
-            total == 0 || self.at + 1 >= total
-        }
-
-        /// At the newest build, where the right chevron goes out.
-        pub fn at_end(&self) -> bool {
-            self.at == 0
-        }
-
-        /// Fetch the chosen build and boot it, on a thread: a download is seconds and
-        /// the panel has to keep drawing what it is doing.
-        ///
-        /// The boot is the same call the boot menu makes, so the device tree is
-        /// assembled and this machine's memory node grafted onto it by the one piece
-        /// of code that knows to.
-        pub fn start(&self) -> Option<std::sync::mpsc::Receiver<update::Progress>> {
-            let image = self.chosen()?;
-            let to = self.channel.image_path();
-            let (tx, rx) = std::sync::mpsc::channel();
-            std::thread::Builder::new()
-                .name("update-fetch".into())
-                .spawn(move || {
-                    let mut placed = None;
-                    update::fetch(&image, &to, |p| {
-                        if let update::Progress::Ready(path) = &p {
-                            placed = Some(path.clone());
-                        }
-                        let _ = tx.send(p);
-                    });
-                    let Some(path) = placed else { return };
-                    // Returns only when it failed to leave, or on a dry run.
-                    if let Err(e) = boot::boot_image(&path) {
-                        let _ = tx.send(update::Progress::Failed(e));
-                    }
-                })
-                .ok()?;
-            Some(rx)
-        }
-    }
-
-    /// The Update FlipperOS screen: what `update-profile --list --every` said about the
-    /// profiles, which channel and build are showing, and the run started from here.
+    /// The Update Kali CZ screen (`cz-ota`).
     pub struct ProfileScreen {
         pub channel: std::cell::Cell<Channel>,
         /// Which of `offers()` is chosen, an index into that filtered list.
@@ -1320,7 +1098,7 @@ mod detail {
                 return false;
             }
             *self.goal.borrow_mut() =
-                format!("{} is back at build {kept}", boot::display_name(&booted));
+                format!("{} is back at build {kept}", profile_update::display_name(&booted));
             self.spawn(profile_update::rollback);
             true
         }
@@ -1330,12 +1108,6 @@ mod detail {
         /// Start the poller for `which` at its prototype's cadence.
         pub fn open(which: Detail) -> Self {
             match which {
-                // Most of it never changes; uptime and memory do, and two
-                // seconds is the cadence of the other pages that move.
-                // The installer's record is read once per opening, on the poller's
-                // thread: it takes sudo, and it only changes when someone writes it.
-                // The card's modes take sudo too, and are read again only for
-                // another card.
                 Detail::System => {
                     let install = std::sync::OnceLock::new();
                     let switch = std::sync::Mutex::new((String::new(), Default::default()));
@@ -1359,48 +1131,25 @@ mod detail {
                         },
                     ))
                 }
-                // ethernet.js polls every two seconds.
                 Detail::Ethernet => Live::Ethernet(Watch::spawn(
                     "watch-ethernet",
                     Duration::from_secs(2),
                     Vec::new(),
                     flipper_ui::sysinfo::ethernet,
                 )),
-                // routing.js polls every second. This does not poll at all:
-                // rtnetlink announces a route changing, which is the only time the
-                // table can differ, and the page then updates at once rather than
-                // up to a second later.
                 Detail::Routing => Live::Routing(flipper_ui::route_watch::RouteWatch::spawn()),
-                // diskspace.js fetches once on enter; a slow re-read costs nothing
-                // and picks up a card inserted while the screen is open.
                 Detail::Disk => Live::Disk(Watch::spawn(
                     "watch-disk",
                     Duration::from_secs(5),
                     Disks::default(),
                     read_disks,
                 )),
-                // power.js polls every two seconds.
                 Detail::Battery => Live::Battery(Watch::spawn(
                     "watch-battery",
                     Duration::from_secs(2),
                     Battery::default(),
                     sysinfo::battery,
                 )),
-                // modem5g.js polls every 500ms, which is four subprocesses at 2Hz:
-                // mmcli three times and qmicli once. Nothing on the page moves at
-                // that rate. Operator and access technology change on network
-                // events, and the signal is whatever ModemManager last cached --
-                // it refreshes on its own schedule, so asking twice a second
-                // cannot produce a newer number, only the same one again. Two
-                // seconds, which is the Ethernet page's cadence, is a quarter of
-                // the processes for the same screen.
-                Detail::Modem => Live::Modem(Watch::spawn(
-                    "watch-modem",
-                    Duration::from_secs(2),
-                    Modem::default(),
-                    || sysinfo::modem(QMI_DEV),
-                )),
-                Detail::Update => Live::Update(UpdateScreen::open()),
                 Detail::Profile => Live::Profile(ProfileScreen::open()),
                 Detail::Revisions => Live::Revisions(sysinfo::install()),
             }
@@ -1413,11 +1162,6 @@ mod detail {
                 Live::Routing(w) => w.take_dirty(),
                 Live::Disk(w) => w.take_dirty(),
                 Live::Battery(w) => w.take_dirty(),
-                Live::Modem(w) => w.take_dirty(),
-                Live::Update(u) => {
-                    u.collect();
-                    u.dirty.replace(false)
-                }
                 Live::Profile(p) => {
                     p.collect();
                     p.dirty.replace(false)
@@ -1427,16 +1171,13 @@ mod detail {
         }
 
         /// The screen's rows, newest data.
-        pub fn rows(&self, applying: &Applying) -> Vec<DetailRow> {
+        pub fn rows(&self) -> Vec<DetailRow> {
             match self {
-                // The Ethernet page draws cards, not rows.
                 Live::Ethernet(_) => Vec::new(),
                 Live::System(w) => system_rows(&w.get()),
                 Live::Routing(w) => routing_rows(&w.get()),
                 Live::Disk(w) => disk_rows(&w.get()),
                 Live::Battery(w) => battery_rows(&w.get()),
-                Live::Modem(w) => modem_rows(&w.get()),
-                Live::Update(u) => update_rows(u, applying),
                 Live::Profile(p) => profile_rows(p),
                 Live::Revisions(i) => joined(revisions_sections(i)),
             }
@@ -1452,17 +1193,8 @@ mod detail {
         }
 
         /// Soft-key labels, for the page scrolled to `offset`.
-        pub fn buttons(&self, applying: &Applying, offset: i32) -> [&'static str; 5] {
+        pub fn buttons(&self, offset: i32) -> [&'static str; 5] {
             match self {
-                Live::Update(u) if *applying == Applying::No && !u.loading() => {
-                    // The channel is a soft key rather than a second chevron row: a
-                    // detail screen has no cursor, so two adjustable rows would have
-                    // no way to say which one left and right are for.
-                    let update = if u.chosen().is_some() { "Run" } else { "" };
-                    ["Back", "Channel", "", "", update]
-                }
-                // Nothing while it runs: leaving would hide a run that cannot be
-                // stopped, and powering off in the middle is what it warns about.
                 Live::Profile(p) if p.busy() => ["", "", "", "", ""],
                 Live::Profile(p) if p.finished().is_some() => {
                     let reboot = if matches!(p.finished(), Some(Step::Done(_)))
@@ -1485,8 +1217,6 @@ mod detail {
                     let update = if p.chosen().is_some() { "Update" } else { "" };
                     ["Back", channel, "", rollback, update]
                 }
-                // A long page, read a section at a time, or taken away whole as a
-                // QR code.
                 Live::System(w) => {
                     let revisions = if w.get().install.is_empty() { "" } else { "Revisions" };
                     ["Back", revisions, "", "QR", self.next_stop(offset).map_or("", |s| s.1)]
@@ -1519,16 +1249,9 @@ mod detail {
             Some(next_stop(&sections, offset))
         }
 
-        /// Start the update, if this is the screen that has one to start.
-        pub fn start_update(&self) -> Option<std::sync::mpsc::Receiver<update::Progress>> {
-            let Live::Update(u) = self else { return None };
-            u.start()
-        }
-
         /// Whether the chevron row, if this screen has one, is at either end.
         pub fn chevron_ends(&self) -> (bool, bool) {
             match self {
-                Live::Update(u) => (u.at_start(), u.at_end()),
                 Live::Profile(p) => (p.at_start(), p.at_end()),
                 _ => (false, false),
             }
@@ -1537,7 +1260,6 @@ mod detail {
         /// Move along the versions, if this is the screen that has any.
         pub fn step_version(&mut self, forward: bool) -> bool {
             match self {
-                Live::Update(u) => u.step_version(forward),
                 Live::Profile(p) if !p.busy() && p.finished().is_none() => p.step_version(forward),
                 _ => false,
             }
@@ -1546,17 +1268,16 @@ mod detail {
         /// Next channel, if this is the screen that has one.
         pub fn step_channel(&mut self) -> bool {
             match self {
-                Live::Update(u) => u.step_channel(),
                 Live::Profile(p) if !p.busy() && p.finished().is_none() => {
                     if p.forced() {
                         p.step_only()
                     } else {
                         p.step_channel()
                     }
+                    true
                 }
-                _ => return false,
+                _ => false,
             }
-            true
         }
     }
 
@@ -1766,17 +1487,8 @@ mod detail {
         if !s.cz_version.is_empty() {
             out.extend(long("Cyberdeck", &s.cz_version));
         }
-        if flipper_ui::boot::available() {
-            out.extend(long("Profile", &s.profile));
-        }
         out.extend(long("Installed", &s.installed));
-        let current = if flipper_ui::boot::available() {
-            let build = if s.build.is_empty() { String::new() } else { format!("#{}", s.build) };
-            long("Current Profile", format!("{} {build}", s.profile).trim())
-        } else {
-            Vec::new()
-        };
-        out.extend(install_rows(&s.install, current));
+        out.extend(install_rows(&s.install, Vec::new()));
         out.extend(long("Kernel", &s.kernel));
         sections.push(("Software", std::mem::take(&mut out)));
         if let Some(u) = &s.ufs {
@@ -1936,9 +1648,6 @@ mod detail {
             ]);
         }
         out.push(("OS".into(), s.os.clone()));
-        if flipper_ui::boot::available() {
-            out.push(("Profile".into(), s.profile.clone()));
-        }
         out.extend([
             ("Kernel".into(), s.kernel.clone()),
             ("czctl".into(), COMMIT.into()),
@@ -2083,62 +1792,6 @@ mod detail {
         out
     }
 
-    /// modem5g.js, in its own row order: identity, signal, cell, then the link.
-    fn modem_rows(m: &Modem) -> Vec<DetailRow> {
-        if !m.available {
-            return vec![row("Modem", "Not available")];
-        }
-        let dash = |s: &str| if s.is_empty() { "--".to_string() } else { s.to_string() };
-        // techLabel in the prototype uppercases whatever ModemManager reports.
-        let tech = if m.access_tech.is_empty() {
-            "--".to_string()
-        } else {
-            m.access_tech.join("/").to_uppercase()
-        };
-        let mut out = vec![
-            row(&dash(&m.operator), &tech),
-            row(
-                "Signal",
-                &format!(
-                    "{} ({}/5)",
-                    m.signal_quality.map_or("--%".into(), |q| format!("{q}%")),
-                    sysinfo::signal_bars(m.signal_quality)
-                ),
-            ),
-        ];
-        if !m.rsrp.is_empty() {
-            out.push(dim("RSRP", &m.rsrp));
-        }
-        out.push(divider());
-        out.push(row("TAC", &dash(&m.tac)));
-        out.push(row("Cell ID", &dash(&m.cell_id)));
-        out.push(row(
-            "PLMN",
-            &if m.mcc.is_empty() || m.mnc.is_empty() {
-                "--".into()
-            } else {
-                format!("{}/{}", m.mcc, m.mnc)
-            },
-        ));
-        out.push(row("PCI", &dash(&m.pci)));
-        if !m.band.is_empty() {
-            out.push(dim("Band", &m.band));
-        } else if !m.earfcn.is_empty() {
-            out.push(dim("EARFCN", &m.earfcn));
-        }
-        out.push(divider());
-        out.push(row("Model", &dash(&m.model)));
-        out.push(row("IP", &dash(&m.ip4)));
-        out.push(row(
-            "Link",
-            &match m.dl_mbps {
-                Some(v) => format!("{v:.0} Mbit/s"),
-                None => "--".into(),
-            },
-        ));
-        out
-    }
-
     /// The Ethernet page's cards, formatted the way the prototype's tab expects
     /// them: already-rendered strings, so the component does no arithmetic.
     pub fn eth_links(ifaces: &[flipper_ui::sysinfo::Iface]) -> Vec<flipper_ui::ui::EthLink> {
@@ -2247,66 +1900,6 @@ mod detail {
         (out, top)
     }
 
-    /// What the screen shows: the version with its chevrons, the channel, a rule, and
-    /// then either the build's facts or how the update is getting on.
-    ///
-    /// While an update runs the version is shown plain, not between chevrons: the
-    /// download already has its URL, and a row that invited a change it could not make
-    /// would be a lie.
-    fn update_rows(u: &UpdateScreen, applying: &Applying) -> Vec<DetailRow> {
-        if u.loading() {
-            return vec![text("Checking the build server...")];
-        }
-        let builds = match u.on_channel() {
-            Ok(builds) => builds,
-            Err(why) => {
-                let mut out = vec![row("Channel", u.channel.name()), divider()];
-                out.extend(wrapped(&why));
-                return out;
-            }
-        };
-        let Some(image) = builds.get(u.at) else {
-            let none = format!("no {} build to install", u.channel.name());
-            return vec![row("Channel", u.channel.name()), divider(), text(&none)];
-        };
-        let version = if *applying == Applying::No {
-            chevron("Version", &image.version)
-        } else {
-            row("Version", &image.version)
-        };
-        let mut out = vec![version, row("Channel", u.channel.name()), divider()];
-        match applying {
-            Applying::Fetching(so_far, total) => {
-                let got = update::megabytes(*so_far);
-                let said = if *total > 0 {
-                    format!("{got} of {}", update::megabytes(*total))
-                } else {
-                    got
-                };
-                out.push(row("Downloading", &said));
-                out.push(text("Do not power off"));
-            }
-            Applying::Booting => {
-                out.push(row("Starting the installer", ""));
-                out.push(text("Do not power off"));
-            }
-            Applying::Failed(e) => {
-                out.push(row("Install failed", ""));
-                out.extend(wrapped(e));
-            }
-            Applying::No => {
-                if !image.revision.is_empty() {
-                    out.push(row("Commit", image.short()));
-                }
-                if image.bytes > 0 {
-                    out.push(row("Size", &update::megabytes(image.bytes)));
-                }
-                out.push(text("Reboots into the installer"));
-            }
-        }
-        out
-    }
-
     /// check-profile's word, as the screen says it.
     fn status_text(word: &str) -> &'static str {
         match word {
@@ -2332,8 +1925,6 @@ mod detail {
             }
             None => return Vec::new(),
         };
-        // Profiles in two groups: those an update takes as they are, and the rest,
-        // which a forced update takes too, dropping their changes.
         let (free, held): (Vec<_>, Vec<_>) =
             listing.profiles.iter().partition(|p| profile_update::updatable(&p.state));
         let mut out = Vec::new();
@@ -2354,7 +1945,7 @@ mod detail {
                 out.push(row(heading, ""));
                 for profile in group {
                     out.push(row(
-                        &format!("{} {}", boot::display_name(&profile.name), profile.build),
+                        &format!("{} {}", profile_update::display_name(&profile.name), profile.build),
                         status_text(&profile.state),
                     ));
                 }
@@ -2390,7 +1981,7 @@ mod detail {
             None if free.is_empty() && !p.forced() => {}
             None => {
                 if p.forced() && !is_ota {
-                    let only = p.only_profile().map(|o| boot::display_name(&o.name));
+                    let only = p.only_profile().map(|o| profile_update::display_name(&o.name));
                     out.push(row("Profiles", only.as_deref().unwrap_or("All")));
                 }
                 match p.offers().get(p.at) {
@@ -2407,7 +1998,7 @@ mod detail {
                             p.channel.get().name()
                         };
                         out.push(row("Channel", channel));
-                        out.push(row("Download", &update::megabytes(offer.bytes)));
+                        out.push(row("Download", &profile_update::megabytes(offer.bytes)));
                         if !is_ota {
                             let going = p.going(&listing, offer);
                             let of = listing.profiles.len();
@@ -3107,10 +2698,68 @@ struct WlApp {
     status: bool,
     /// Whether the app uses audio (and therefore stays unpaused in the background).
     audio: bool,
+    /// True when backed by a FUSE `.AppImage` bundle (never `SIGSTOP`-frozen in background
+    /// so its `squashfuse` daemon stays responsive; throttled to 1 Hz via `sway` instead).
+    is_bundle: bool,
+    /// Whether `Ctrl+K` Direct Keyboard mode is active for full 46-key QWERTY typing.
+    direct_kbd: bool,
     /// Whether the app reads physical `EvdevSource` directly (reserving only `Esc` & `Tab`).
     raw_keyboard: bool,
     /// Which edge is the app's own top, so the bar goes there rather than on ours.
     rotate: flipper_ui::Rotate,
+    /// Whether the app's `256x144` surface was showing upstream's virtual keyboard last turn.
+    vkb_prev: bool,
+    /// Shadow state machine translating physical 46-key typing into upstream virtual-keyboard steps.
+    vkb_state: flipper_ui::keyboard::UpstreamVkb,
+}
+
+#[cfg(all(feature = "device", feature = "slint", feature = "wayland"))]
+fn mem_and_swap_free_mib() -> (u64, u64) {
+    let Ok(text) = std::fs::read_to_string("/proc/meminfo") else { return (u64::MAX, u64::MAX) };
+    let mut avail = u64::MAX;
+    let mut swap_free = u64::MAX;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("MemAvailable:") {
+            if let Some(kib) = rest.split_whitespace().next().and_then(|v| v.parse::<u64>().ok()) {
+                avail = kib / 1024;
+            }
+        } else if let Some(rest) = line.strip_prefix("SwapFree:") {
+            if let Some(kib) = rest.split_whitespace().next().and_then(|v| v.parse::<u64>().ok()) {
+                swap_free = kib / 1024;
+            }
+        }
+    }
+    (avail, swap_free)
+}
+
+#[cfg(all(feature = "device", feature = "slint", feature = "wayland"))]
+fn mem_available_mib() -> u64 {
+    mem_and_swap_free_mib().0
+}
+
+#[cfg(all(feature = "device", feature = "slint", feature = "wayland"))]
+fn paint_direct_kbd_badge(buf: &mut [flipper_ui::pixel::Gray8]) {
+    use flipper_ui::font::TITLE;
+    let w = usize::from(flipper_ui::PANEL_W);
+    let h = usize::from(flipper_ui::PANEL_H);
+    let pal = flipper_ui::theme_choice::current().palette();
+    let bg = flipper_ui::pixel::Gray8::from_rgb(pal.accent.0, pal.accent.1, pal.accent.2);
+    let fg = flipper_ui::pixel::Gray8::from_rgb(pal.press_fg.0, pal.press_fg.1, pal.press_fg.2);
+    let label = "KBD";
+    let text_w = usize::from(TITLE.text_width(label)).max(1);
+    let box_w = text_w + 6;
+    let box_h = 11usize;
+    let x0 = (w.saturating_sub(box_w)) / 2;
+    for y in 1..1 + box_h {
+        for x in x0..x0 + box_w {
+            buf[y * w + x] = bg;
+        }
+    }
+    TITLE.for_each_pixel(label, (x0 + 3) as i32, 2, |px, py| {
+        if px >= 0 && py >= 0 && (px as usize) < w && (py as usize) < h {
+            buf[py as usize * w + px as usize] = fg;
+        }
+    });
 }
 
 /// The arguments saved for `name`'s next start, taken so they go to that start only.
@@ -3151,6 +2800,7 @@ fn start_hosted(
     apps: &[flipper_ui::app::AppEntry],
     host: &mut Option<flipper_ui::sway::Host>,
     running: &mut Vec<WlApp>,
+    recents: &mut flipper_ui::switcher::Recents,
     args: &[String],
 ) -> Option<String> {
     // Only ever one copy. A second instance would draw on a second output that nothing
@@ -3190,6 +2840,33 @@ fn start_hosted(
         }
     }
     let host = host.as_mut()?;
+
+    // Guard 512 MB LPDDR2 RAM: Chromium-based apps (`Browser`) clear all background
+    // apps first so Chromium gets maximum headroom; other launches evict oldest
+    // non-audio backgrounded apps when `MemAvailable < 130 MiB` or `>= 2` are resident.
+    let needs_heavy_ram = entry.apt.iter().any(|p| p == "chromium");
+    loop {
+        let avail = mem_available_mib();
+        let non_audio_cnt = running.iter().filter(|a| !a.audio).count();
+        if !needs_heavy_ram && avail >= 130 && non_audio_cnt < 2 {
+            break;
+        }
+        let pos = running
+            .iter()
+            .position(|a| !a.audio)
+            .or_else(|| needs_heavy_ram.then_some(0).filter(|&i| i < running.len()));
+        let Some(pos) = pos else { break };
+        let evicted = running.remove(pos);
+        eprintln!(
+            "app            evicted background {} (MemAvailable={} MiB, resident={})",
+            evicted.name,
+            avail,
+            non_audio_cnt
+        );
+        recents.close(&evicted.name);
+        let _ = host.close(&evicted.place);
+        host.release(evicted.place, evicted.size.0, evicted.size.1);
+    }
 
     // Its own size if it insists on one; otherwise upstream Flipper `.AppImage`
     // bundles (and scripts run through a Flipper `.AppImage` runtime) draw at
@@ -3244,8 +2921,12 @@ fn start_hosted(
                 size: (w, h),
                 status: entry.status,
                 audio: entry.audio,
+                is_bundle: is_flipper_bundle,
+                direct_kbd: false,
                 raw_keyboard: entry.raw_keyboard,
                 rotate: entry.rotate,
+                vkb_prev: false,
+                vkb_state: flipper_ui::keyboard::UpstreamVkb::new(),
             });
             Some(entry.name.clone())
         }
@@ -3359,60 +3040,7 @@ fn grey_image(bytes: &[u8], w: u16, h: u16) -> slint::Image {
     slint::Image::from_rgb8(buffer)
 }
 
-/// Put a choice popup's layout on the window.
-#[cfg(feature = "slint")]
-fn apply_choice(screen: &flipper_ui::ui::Root, choice: &flipper_ui::popup::Choice) {
-    let v = flipper_ui::popup::view(choice);
-    let lines = |lines: &[flipper_ui::popup::Line]| {
-        slint::ModelRc::new(slint::VecModel::from(
-            lines
-                .iter()
-                .map(|l| flipper_ui::ui::ChoiceLine {
-                    x: l.x as f32,
-                    y: l.y as f32,
-                    text: l.text.as_str().into(),
-                })
-                .collect::<Vec<_>>(),
-        ))
-    };
-    screen.set_choice_view(flipper_ui::ui::ChoiceView {
-        x: v.x as f32,
-        y: v.y as f32,
-        w: v.w as f32,
-        h: v.h as f32,
-        title: v.title.text.as_str().into(),
-        title_x: v.title.x as f32,
-        title_y: v.title.y as f32,
-        row_x: v.row_x as f32,
-        row_w: v.row_w as f32,
-        sel_y: v.sel_y as f32,
-    });
-    screen.set_choice_hints(lines(&v.hints));
-    screen.set_choice_rows(slint::ModelRc::new(slint::VecModel::from(
-        v.rows
-            .iter()
-            .map(|r| flipper_ui::ui::ChoiceRow {
-                y: r.y as f32,
-                text: r.text.as_str().into(),
-                note: r.note.as_str().into(),
-                note_x: r.note_x as f32,
-                rule: r.rule,
-            })
-            .collect::<Vec<_>>(),
-    )));
-}
-
-/// The question the USB-C port asks, about the port as it was read.
-#[cfg(feature = "slint")]
 /// One card, with its picture converted once and kept.
-///
-/// The cache holds the snapshot itself rather than its address. It used to key on
-/// `Arc::as_ptr`, which is a bug with a memorable signature: when a snapshot is
-/// dropped the allocator hands the same 36KB block to the next one, so a brand new
-/// frame matched the entry holding the *previous* picture. A clock's seconds jumped
-/// about and a game's card looped through a handful of old frames, for as long as the
-/// addresses kept being recycled, which at ten cards a second is always. Holding the
-/// `Arc` keeps the address alive, so identity means what it says.
 #[cfg(feature = "slint")]
 fn card_of(
     p: &flipper_ui::switcher::Placed,
@@ -3428,8 +3056,6 @@ fn card_of(
                 image.clone()
             } else {
                 let image = grey_image(grey, PANEL_W, PANEL_H);
-                // A couple of cards' worth is all that is ever live; anything
-                // older belongs to a snapshot nothing points at any more.
                 if cache.len() >= 8 {
                     cache.remove(0);
                 }
@@ -3459,74 +3085,6 @@ fn card_of(
         deep: p.deep,
         killing: p.killing,
     }
-}
-
-/// Hand the boot menu's view to Slint.
-///
-/// The menu decided all of this; what is left here is the mapping onto Root's own
-/// generated types, which the boot menu image cannot share because its components
-/// are its own.
-#[cfg(feature = "slint")]
-fn apply_boot(screen: &flipper_ui::ui::Root, menu: &flipper_ui::boot_menu::BootMenu) {
-    let view = menu.view();
-
-    let rows: Vec<flipper_ui::ui::BootRow> = view
-        .rows
-        .iter()
-        .map(|r| flipper_ui::ui::BootRow {
-            label: r.label.as_str().into(),
-            status: r.status.as_str().into(),
-            icon: r.icon,
-            icon_w: r.icon_w,
-            icon_h: r.icon_h,
-            auto: r.auto,
-            medium: r.medium,
-        })
-        .collect();
-    screen.set_boot_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
-    screen.set_boot_selected(view.selected);
-    screen.set_boot_scroll(view.scroll);
-    screen.set_boot_countdown(view.countdown);
-    screen.set_boot_remaining(view.remaining);
-    screen.set_boot_loading(view.loading);
-    screen.set_boot_spin_frame(view.spin_frame);
-    screen.set_boot_booting(view.booting.as_str().into());
-    screen.set_boot_buttons(demo::labels(&view.buttons));
-
-    screen.set_boot_popup_open(view.popup_open);
-    screen.set_boot_popup_title(view.popup_title.as_str().into());
-    screen.set_boot_popup_icon(view.popup_icon);
-    // The popup header uses the larger 14x14 icons, not the row's.
-    screen.set_boot_popup_icon_w(14.0);
-    screen.set_boot_popup_icon_h(14.0);
-    screen.set_boot_popup_size_number(view.size_num.as_str().into());
-    screen.set_boot_popup_size_unit(view.size_unit.as_str().into());
-    screen.set_boot_popup_show_size(view.show_size);
-    screen.set_boot_popup_size_slot_w(view.size_slot_w);
-    screen.set_boot_popup_w(view.popup_w);
-    screen.set_boot_popup_body_h(view.popup_body_h);
-    screen.set_boot_popup_scroll_total(view.popup_scroll_total);
-    screen.set_boot_popup_scroll_visible(view.popup_scroll_visible);
-    screen.set_boot_popup_scroll_offset(view.popup_scroll_offset);
-    let lines: Vec<flipper_ui::ui::BootPopupRow> = view
-        .popup_lines
-        .iter()
-        .map(|l| flipper_ui::ui::BootPopupRow {
-            kind: l.kind,
-            y: l.y,
-            text: l.text.as_str().into(),
-            selected: l.selected,
-            heart: l.heart,
-            at_start: l.at_start,
-            at_end: l.at_end,
-            value: l.value.as_str().into(),
-        })
-        .collect();
-    screen.set_boot_popup_rows(slint::ModelRc::new(slint::VecModel::from(lines)));
-    let message: Vec<slint::SharedString> =
-        view.popup_message.iter().map(|m| m.as_str().into()).collect();
-    screen.set_boot_popup_message(slint::ModelRc::new(slint::VecModel::from(message)));
-    screen.set_boot_popup_hint(view.popup_button.as_str().into());
 }
 
 /// The width a keyboard warning wraps at.
@@ -3647,7 +3205,7 @@ fn app_rows(apps: &[flipper_ui::AppEntry], path: &[String]) -> Vec<AppRow> {
     let mut folders: Vec<(String, usize)> = Vec::new();
     let mut here = Vec::new();
     for (at, app) in apps.iter().enumerate() {
-        if !app.group.starts_with(path) {
+        if !app.provides.is_empty() || !app.group.starts_with(path) {
             continue;
         }
         match app.group.get(path.len()) {
@@ -4038,8 +3596,7 @@ fn apply_idle(
     };
     screen.set_hostname(host_label.as_str().into());
     screen.set_profile(idle.profile.as_str().into());
-    // No profiles on this machine means no row for one, and the rest moves up.
-    screen.set_has_profile(flipper_ui::boot::available());
+    screen.set_has_profile(false);
     // Clamped here as well as on a key: a cable coming out shortens the list, and a
     // window left past the end drew every line invisible and an empty screen.
     let lines = flipper_ui::status::idle_lines(&idle.links);
@@ -4243,7 +3800,6 @@ fn png(
             "hardware" | "hw" => &demo::HARDWARE,
             "network" => &demo::NETWORK,
             "settings" => &demo::SETTINGS,
-            "leds" => &demo::LEDS,
             "idle" => {
                 screen.set_screen(Screen::Idle);
                 &demo::MAIN
@@ -4303,17 +3859,12 @@ fn png(
             "routing" => Some(demo::Detail::Routing),
             "disk" => Some(demo::Detail::Disk),
             "battery" => Some(demo::Detail::Battery),
-            "modem" => Some(demo::Detail::Modem),
-            "update" => Some(demo::Detail::Update),
             "profile" => Some(demo::Detail::Profile),
             _ => None,
         };
         if let Some(want) = want {
             let open = detail::Live::open(want);
-            // The pollers are threads; give the first fetch a moment to land.
             std::thread::sleep(Duration::from_millis(1200));
-            let applying = detail::Applying::No;
-            // Ethernet draws cards on its own screen rather than rows.
             if let detail::Live::Ethernet(w) = &open {
                 screen.set_eth_links(slint::ModelRc::new(slint::VecModel::from(
                     detail::eth_links(&w.get()),
@@ -4322,11 +3873,7 @@ fn png(
                 screen.set_breadcrumb("> Network > Ethernet".into());
                 screen.set_screen(Screen::Ethernet);
             }
-            // The two update screens read the build server in a thread. A frame of
-            // one saying so is not the frame worth looking at, so this waits for the
-            // answer, bounded: a server that is down still gets its frame.
             let loading = |open: &detail::Live| match open {
-                detail::Live::Update(u) => u.loading(),
                 detail::Live::Profile(p) => p.loading(),
                 _ => false,
             };
@@ -4335,16 +3882,14 @@ fn png(
                 std::thread::sleep(Duration::from_millis(50));
                 open.take_dirty();
             }
-            let rows = open.rows(&applying);
+            let rows = open.rows();
             if name.ends_with("-qr") {
                 screen.set_detail_qr(
                     open.qr_lines().and_then(|l| detail::qr_image(&l)).unwrap_or_default(),
                 );
                 screen.set_detail_buttons(demo::labels(&["Back", "", "", "", ""]));
             } else {
-                screen.set_detail_buttons(demo::labels(
-                    &open.buttons(&applying, select.unwrap_or(0)),
-                ));
+                screen.set_detail_buttons(demo::labels(&open.buttons(select.unwrap_or(0))));
             }
             screen.set_detail_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
             screen.set_detail_asides(open.asides());
@@ -4352,10 +3897,8 @@ fn png(
             let (at_start, at_end) = open.chevron_ends();
             screen.set_detail_at_start(at_start);
             screen.set_detail_at_end(at_end);
-            // Routing info and 5G Modem live under Network, the rest under
-            // Settings, which is what the real breadcrumb derives from the stack.
             let parent = match want {
-                demo::Detail::Routing | demo::Detail::Modem | demo::Detail::Ethernet => "Network",
+                demo::Detail::Routing | demo::Detail::Ethernet => "Network",
                 _ => "Settings",
             };
             let leaf = match want {
@@ -4450,7 +3993,6 @@ fn panel(
     headless: bool,
     #[cfg_attr(not(feature = "remote"), allow(unused_variables))] peer: Option<String>,
     wayland: bool,
-    kernels: flipper_ui::boot::Kernels,
 ) -> std::io::Result<()> {
     use std::time::{Duration, Instant};
 
@@ -4464,19 +4006,9 @@ fn panel(
     use flipper_ui::{FlipperKey, Frame, InputSource, PANEL_H, PANEL_W};
     use slint::ComponentHandle;
 
-    // Headless: the browser view is the only output and the only input, so cog
-    // (or anything else) can keep the panel. Without it the panel is required.
     if headless && remote.is_none() {
         return Err(std::io::Error::other("--headless needs --remote ADDR"));
     }
-
-    // A factory reset of the running profile cannot delete the live root, so it moves
-    // it aside and reboots; the copy is only dead weight once the fresh root is the
-    // one running, which is now. On its own thread because it shells out to the tools
-    // and the panel is not waiting for it.
-    let _ = std::thread::Builder::new()
-        .name("reap-old".into())
-        .spawn(flipper_ui::boot::reap_old_backups);
 
     let mut sink = if headless {
         None
@@ -4535,7 +4067,6 @@ fn panel(
     // a way in rather than costing anything else.
     let mut pad =
         if headless || wayland { None } else { flipper_ui::evdev::TouchpadSource::open().ok() };
-    let mut buzz = if headless || wayland { None } else { flipper_ui::haptic::Haptic::open().ok() };
     let mut uinput = if headless || wayland {
         None
     } else {
@@ -4793,19 +4324,12 @@ fn panel(
     #[derive(PartialEq)]
     enum DialogAct {
         None,
-        ClearAirplane,
         InstallDeps,
-        /// Remove the app at this index of the list, once the person has said so.
         Uninstall(usize),
-        /// Fetch the catalogue entry at this index, and whatever it needs with it.
         Install(usize),
-        /// Put back the build the last profile update kept.
         Rollback,
-        /// Update a modified profile, losing its changes outside /etc.
         ForceUpdate,
-        /// Reboot to apply a boot-time hardware change (e.g. Cap UART /dev/ttyS0).
         RebootNow,
-        /// Enable Cap UART in config.txt and reboot immediately for GPS Cap.
         EnableCapUartAndReboot,
     }
     let mut dialog: Option<Dialog> = None;
@@ -4870,29 +4394,12 @@ fn panel(
     // screen they are already looking at.
     let mut deps_missing: Option<flipper_ui::app::Missing> = None;
 
-    // The boot menu, while it is open. All of it -- the profiles, the cursor, the
-    // countdown, the popups and their actions -- lives in flipper-ui, because the
-    // boot menu image draws the same screen and neither copy would stay the same as
-    // the other for long. What is left here is the keyboard a rename asks for, and
-    // where Back goes.
-    let mut boot: Option<flipper_ui::boot_menu::BootMenu> = None;
-    // The text-input screen, open only while something is being named. It carries
-    // the name it will rename, because the list can be re-read while it is up.
     let mut kb: Option<flipper_ui::keyboard::TextInput> = None;
-    // Whether what the menu has committed to -- a boot, or the reboot a factory
-    // reset of the running profile ends with -- has been acknowledged with the motor.
-    let mut buzzed_boot = false;
-    // What the keyboard is collecting. A profile's new name is checked as it is
-    // typed, and the line under the field says why it is refused; a passphrase is
-    // never refused by us, so that line carries the AP's own last refusal instead.
     enum KbFor {
-        Profile(String),
         Passphrase {
             ssid: String,
             error: String,
         },
-        /// The app in front asked: its name, its request to answer, and the screen of
-        /// ours the keyboard went up over.
         #[cfg(feature = "wayland")]
         App {
             name: String,
@@ -4900,7 +4407,7 @@ fn panel(
             over: Screen,
         },
     }
-    let mut kb_for = KbFor::Profile(String::new());
+    let mut kb_for = KbFor::Passphrase { ssid: String::new(), error: String::new() };
     let mut kb_dirty = false;
     let mut kb_cursor_shown = false;
     // When the card in front was last photographed. Cards are refreshed as the
@@ -4977,6 +4484,7 @@ fn panel(
             let refused = apps.get(at as usize).and_then(|entry| {
                 flipper_ui::app::launcher_for(&apps, entry)
                     .err()
+                    .or_else(|| flipper_ui::app::unsupported_hardware(entry))
                     .map(|why| (entry.name.clone(), why))
             });
             if let Some((name, why)) = refused {
@@ -5037,35 +4545,10 @@ fn panel(
         }};
     }
 
-    // Closing the boot menu discards whatever it armed.
-    //
-    // An arm is a whole kernel and initrd loaded into the kexec staging area, ready
-    // for a boot that is now not happening, and the kernel holds one image at a
-    // time. Leaving it there costs that memory until something boots or arms again.
-    macro_rules! close_boot {
-        () => {
-            if let Some(menu) = boot.take() {
-                if menu.holds_an_arm() {
-                    flipper_ui::boot::disarm();
-                    // The same sink as everything else the boot menu says, which is
-                    // /dev/kmsg: the initramfs menu has no journal, and a story told
-                    // half in dmesg and half in the journal is one nobody finds.
-                    flipper_ui::logline!("boot menu      closed, disarming");
-                }
-            }
-        };
-    }
-
     // The line under the text field, for whatever the keyboard is collecting.
     macro_rules! kb_warning {
         ($input:expr) => {
             match &kb_for {
-                KbFor::Profile(name) => {
-                    let being =
-                        flipper_ui::boot::Profile { name: name.clone(), ..Default::default() };
-                    let existing = boot.as_ref().map(|m| m.profiles()).unwrap_or(&[]);
-                    flipper_ui::boot::rename_warning(&$input.text, &being, existing)
-                }
                 KbFor::Passphrase { error, .. } if !error.is_empty() => error.clone(),
                 KbFor::Passphrase { .. } => wifi::passphrase_warning(&$input.text).into(),
                 #[cfg(feature = "wayland")]
@@ -5079,11 +4562,7 @@ fn panel(
     let mut eth_open = false;
     let mut eth_scroll = 0.0f32;
     let mut eth_content_h = 0.0f32;
-    // Set when a key moved the scroll, so the rows are rebuilt on the next frame
-    // even though the poller has nothing new.
     let mut detail_dirty = true;
-    let mut applying = detail::Applying::No;
-    let mut apply_rx: Option<std::sync::mpsc::Receiver<flipper_ui::update::Progress>> = None;
     // Animated icons advance while a row is selected. Driven here rather than by
     // Slint's animation-tick so the loop knows a repaint is due.
     let mut tick = 0i32;
@@ -5255,6 +4734,8 @@ fn panel(
     // Set when an app is launched, so the keys pressed before it existed are dropped
     // rather than acted on as if they were aimed at it.
     let mut drop_pending = false;
+    #[cfg(feature = "wayland")]
+    let mut last_mem_guard = Instant::now();
     // Which workspace the compositor's keyboard is on, so it is asked to move only
     // when the front app changes rather than every turn.
     #[cfg(feature = "wayland")]
@@ -5378,45 +4859,6 @@ fn panel(
     #[cfg(feature = "wayland")]
     let mut wl_held: Vec<FlipperKey> = Vec::new();
 
-    // The USB-C power question: asked once for each thing plugged in that speaks PD
-    // and takes power from the Flipper, and from the Settings row whenever someone
-    // wants it. The kernel's events are only a signal. The port is read once they
-    // settle, which is after the contract is in place.
-    let usb_watch = flipper_ui::usb_pd::Watch::spawn();
-    const USB_SETTLE: Duration = Duration::from_millis(500);
-    // Off for now: the question is only asked from the Settings row.
-    const USB_ASK_ON_PLUG: bool = false;
-    // Read at startup too: a reboot puts the port back on the 5V set, so whatever
-    // is plugged in at boot is asked about again.
-    let mut usb_settle: Option<Instant> = Some(Instant::now());
-    let mut usb_asked = false;
-    let mut usb_ask: Option<(flipper_ui::popup::Choice, flipper_ui::usb_pd::Port)> = None;
-    let mut usb_dirty = false;
-    let mut usb_applying: Option<std::sync::mpsc::Receiver<Result<(), String>>> = None;
-
-    // Put the question up, over whatever is on the panel. Over an app, the app's
-    // last frame goes under the wash and the panel is ours until it is answered.
-    macro_rules! ask_usb_power {
-        ($port:expr) => {{
-            let port: flipper_ui::usb_pd::Port = $port;
-            #[cfg(feature = "wayland")]
-            {
-                let backdrop = wl_front
-                    .as_ref()
-                    .filter(|_| wl_drawn)
-                    .and_then(|front| wl_apps.iter_mut().find(|a| &a.name == front))
-                    .and_then(|a| a.session.latest());
-                screen.set_choice_has_backdrop(backdrop.is_some());
-                if let Some(grey) = backdrop {
-                    screen.set_choice_backdrop(grey_image(&grey, PANEL_W, PANEL_H));
-                }
-            }
-            press.cancel();
-            usb_ask = Some((port.choice(), port));
-            usb_dirty = true;
-        }};
-    }
-
     let report = |frames: u64,
                   started: &Instant,
                   render_total: Duration,
@@ -5490,9 +4932,10 @@ fn panel(
     #[cfg(feature = "wayland")]
     macro_rules! app_kb_done {
         ($typed:expr) => {
-            if let KbFor::App { name, asked, over } =
-                std::mem::replace(&mut kb_for, KbFor::Profile(String::new()))
-            {
+            if let KbFor::App { name, asked, over } = std::mem::replace(
+                &mut kb_for,
+                KbFor::Passphrase { ssid: String::new(), error: String::new() },
+            ) {
                 let typed: Option<String> = $typed;
                 eprintln!(
                     "app            {name} text {}",
@@ -5529,7 +4972,7 @@ fn panel(
                     {
                         let asker = wl_front
                             .as_deref()
-                            .filter(|_| wl_drawn && kb.is_none() && usb_ask.is_none())
+                            .filter(|_| wl_drawn && kb.is_none())
                             .and_then(|name| wl_apps.iter().find(|a| a.name == name))
                             .filter(|a| {
                                 let started = a.session.pid();
@@ -5555,6 +4998,32 @@ fn panel(
                     {
                         let _ = (title, text, pid);
                         req.refused("no app is in front");
+                    }
+                    continue;
+                }
+                flipper_ui::ipc::Request::Leave { pid } => {
+                    #[cfg(feature = "wayland")]
+                    {
+                        let matches_front = wl_front
+                            .as_deref()
+                            .and_then(|name| wl_apps.iter().find(|a| a.name == name))
+                            .is_some_and(|a| {
+                                let started = a.session.pid();
+                                pid == started || flipper_ui::app::ancestors(pid).contains(&started)
+                            });
+                        if matches_front {
+                            if let Some(front) = wl_front.take() {
+                                eprintln!("app            {front} asked to /leave -> background");
+                            }
+                            screen.set_screen(launched_from);
+                            window.request_redraw();
+                        }
+                        req.left();
+                    }
+                    #[cfg(not(feature = "wayland"))]
+                    {
+                        let _ = pid;
+                        req.left();
                     }
                     continue;
                 }
@@ -5616,6 +5085,12 @@ fn panel(
                 },
             };
             let name = apps[at].name.clone();
+            last_activity = Instant::now();
+            if lcd_asleep {
+                let _ = flipper_ui::leds::cz::wake_backlight();
+                lcd_asleep = false;
+                window.request_redraw();
+            }
             match open_app!(at, "from a desktop") {
                 #[cfg(feature = "wayland")]
                 Opened::Front => req.ok(&format!("front {name}")),
@@ -5909,8 +5384,8 @@ fn panel(
                 window.request_redraw();
                 eprintln!("lock           screen locked");
             } else {
-                let update_in_progress = apply_rx.is_some()
-                    || matches!(live.as_ref(), Some(detail::Live::Profile(p)) if p.busy());
+                let update_in_progress =
+                    matches!(live.as_ref(), Some(detail::Live::Profile(p)) if p.busy());
                 if update_in_progress {
                     last_activity = Instant::now();
                     if lcd_asleep {
@@ -6052,7 +5527,7 @@ fn panel(
                 // Freeze placed non-audio background apps via SIGSTOP so idle monitors
                 // and terminals burn 0.0% CPU while hidden or while the LCD is asleep,
                 // resuming immediately via SIGCONT when focused or shown in the deck.
-                app.session.set_paused(app.placed && !app.audio && !visible);
+                app.session.set_paused(app.placed && !app.audio && !app.is_bundle && !visible);
 
                 let want = if in_front && !typing && !lcd_asleep {
                     // An app in front that has drawn the same picture for a while is
@@ -6072,6 +5547,62 @@ fn panel(
                 if attention.get(&app.name) != Some(&want) {
                     if host.attend(&app.place, want, app.size.0, app.size.1).is_ok() {
                         attention.insert(app.name.clone(), want);
+                    }
+                }
+            }
+        }
+        // Proactive 512 MB LPDDR2 RAM watchdog: before Chromium or another heavy bundle
+        // can push Linux into zram swap-thrash livelock, evict background apps below
+        // 120 MiB and emergency-close a runaway front app below 65 MiB.
+        #[cfg(feature = "wayland")]
+        if !wl_apps.is_empty() && last_mem_guard.elapsed() >= Duration::from_secs(1) {
+            last_mem_guard = Instant::now();
+            let (avail, swap_free) = mem_and_swap_free_mib();
+            if avail < 100 {
+                if let Some(pos) = wl_apps
+                    .iter()
+                    .position(|a| wl_front.as_deref() != Some(a.name.as_str()) && !a.audio)
+                {
+                    let evicted = wl_apps.remove(pos);
+                    eprintln!(
+                        "app            mem-guard evicted background {} (MemAvailable={} MiB, SwapFree={} MiB)",
+                        evicted.name, avail, swap_free
+                    );
+                    attention.remove(&evicted.name);
+                    recents.close(&evicted.name);
+                    if let Some(h) = host.as_mut() {
+                        let _ = h.close(&evicted.place);
+                        h.release(evicted.place, evicted.size.0, evicted.size.1);
+                    }
+                } else if avail < 32 || (avail < 55 && swap_free < 64) {
+                    if let Some(pos) = wl_apps
+                        .iter()
+                        .position(|a| wl_front.as_deref() == Some(a.name.as_str()))
+                    {
+                        let gone = wl_apps.remove(pos);
+                        eprintln!(
+                            "app            mem-guard closed runaway {} (MemAvailable={} MiB, SwapFree={} MiB)",
+                            gone.name, avail, swap_free
+                        );
+                        attention.remove(&gone.name);
+                        recents.close(&gone.name);
+                        if let Some(h) = host.as_mut() {
+                            let _ = h.close(&gone.place);
+                            h.release(gone.place, gone.size.0, gone.size.1);
+                        }
+                        wl_front = None;
+                        dialog = Some(Dialog {
+                            lines: vec![
+                                gone.name,
+                                "Closed (low memory)".into(),
+                                "512 MB RAM guard".into(),
+                            ],
+                            left: "Back",
+                            right: "",
+                            act: DialogAct::None,
+                        });
+                        screen.set_screen(launched_from);
+                        window.request_redraw();
                     }
                 }
             }
@@ -6227,61 +5758,6 @@ fn panel(
             }
         }
 
-        // The USB-C port, whoever owns the panel: a phone plugged in is news over
-        // an app as much as over the menu.
-        if usb_watch.take_dirty() {
-            usb_settle = Some(Instant::now() + USB_SETTLE);
-        }
-        if usb_settle.is_some_and(|at| Instant::now() >= at) {
-            usb_settle = None;
-            if let Some(port) = flipper_ui::usb_pd::Port::read() {
-                if port.partner.is_none() {
-                    usb_asked = false;
-                    // Unplugged mid-question: nothing is left to answer it about.
-                    if usb_ask.take().is_some() {
-                        press.cancel();
-                        usb_dirty = true;
-                        #[cfg(feature = "wayland")]
-                        {
-                            wl_fresh = true;
-                        }
-                    }
-                } else if USB_ASK_ON_PLUG
-                    && port.worth_asking()
-                    && !usb_asked
-                    && usb_ask.is_none()
-                    && usb_applying.is_none()
-                {
-                    usb_asked = true;
-                    eprintln!("usb power      something to power is plugged in, asking");
-                    ask_usb_power!(port);
-                }
-                // The Settings row shows the set on offer.
-                if screen.get_screen() == Screen::Menu {
-                    demo::apply_menu(&screen, stack.last().unwrap().0, &net_now);
-                }
-            }
-        }
-        if let Some(rx) = usb_applying.as_ref() {
-            match rx.try_recv() {
-                Ok(result) => {
-                    usb_applying = None;
-                    usb_settle = Some(Instant::now());
-                    if let Err(e) = result {
-                        eprintln!("usb power      not changed: {e}");
-                        dialog = Some(Dialog {
-                            lines: vec!["Could not change".into(), "USB-C1 power output".into()],
-                            left: "Back",
-                            right: "",
-                            act: DialogAct::None,
-                        });
-                    }
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => usb_applying = None,
-            }
-        }
-
         match deps.take() {
             Some(Deps::Checking(idx, rx)) => match rx.try_recv() {
                 Ok(m) if m.is_empty() => {
@@ -6302,8 +5778,14 @@ fn panel(
                             #[cfg(feature = "wayland")]
                             {
                                 let args = take_args(&mut launch_args, &entry.name);
-                                wl_front =
-                                    start_hosted(entry, &apps, &mut host, &mut wl_apps, &args);
+                                wl_front = start_hosted(
+                                    entry,
+                                    &apps,
+                                    &mut host,
+                                    &mut wl_apps,
+                                    &mut recents,
+                                    &args,
+                                );
                                 wl_since = Instant::now();
                                 wl_drawn = false;
                                 wl_fresh = true;
@@ -6596,10 +6078,23 @@ fn panel(
         // Not while the USB-C question is up: it has the panel and the keys.
         #[cfg(feature = "wayland")]
         if let Some(front) =
-            wl_front.clone().filter(|_| usb_ask.is_none() && !matches!(kb_for, KbFor::App { .. }))
+            wl_front.clone().filter(|_| !matches!(kb_for, KbFor::App { .. }))
         {
-            let front_raw_kbd =
-                wl_apps.iter().find(|a| a.name == front).is_some_and(|a| a.raw_keyboard);
+            let (front_raw_kbd, mut front_direct_kbd, front_vkb) = wl_apps
+                .iter_mut()
+                .find(|a| a.name == front)
+                .map(|a| {
+                    let vkb = a.session.vkb_active();
+                    if vkb != a.vkb_prev {
+                        a.vkb_prev = vkb;
+                        if vkb {
+                            a.vkb_state.reset();
+                            eprintln!("app            {front} upstream virtual keyboard detected -> physical 46-key bridge ON");
+                        }
+                    }
+                    (a.raw_keyboard, a.direct_kbd, vkb)
+                })
+                .unwrap_or((false, false, false));
             let mut leave = None;
             if front_raw_kbd {
                 if let Some(ev_src) = input.as_mut() {
@@ -6614,8 +6109,146 @@ fn panel(
                         leave = Some(true);
                     }
                 }
+            } else if front_vkb {
+                let mut typed_events = Vec::new();
+                if let Some(ev_src) = input.as_mut() {
+                    while let Some(tev) = ev_src.poll_typed() {
+                        typed_events.push(tev);
+                    }
+                }
+                #[cfg(feature = "remote")]
+                for raw in pending_remote_raw.drain(..) {
+                    if !raw.down {
+                        continue;
+                    }
+                    match raw.evdev {
+                        flipper_ui::key::code::KEY_TAB => leave = Some(true),
+                        flipper_ui::key::code::KEY_ESC => {
+                            typed_events.push(flipper_ui::evdev::TypedEvent::Esc);
+                        }
+                        flipper_ui::key::code::KEY_BACKSPACE => {
+                            typed_events.push(flipper_ui::evdev::TypedEvent::Backspace);
+                        }
+                        111 => typed_events.push(flipper_ui::evdev::TypedEvent::Delete),
+                        flipper_ui::key::code::KEY_ENTER | flipper_ui::key::code::KEY_KPENTER => {
+                            typed_events.push(flipper_ui::evdev::TypedEvent::Enter);
+                        }
+                        flipper_ui::key::code::KEY_LEFT => {
+                            typed_events.push(flipper_ui::evdev::TypedEvent::Left);
+                        }
+                        flipper_ui::key::code::KEY_RIGHT => {
+                            typed_events.push(flipper_ui::evdev::TypedEvent::Right);
+                        }
+                        flipper_ui::key::code::KEY_UP => {
+                            typed_events.push(flipper_ui::evdev::TypedEvent::Up);
+                        }
+                        flipper_ui::key::code::KEY_DOWN => {
+                            typed_events.push(flipper_ui::evdev::TypedEvent::Down);
+                        }
+                        _ => {
+                            if let Some(ch) = raw.ch.filter(|c| !c.is_control()) {
+                                typed_events.push(flipper_ui::evdev::TypedEvent::Char(ch));
+                            }
+                        }
+                    }
+                }
+                if let Some(app) = wl_apps.iter_mut().find(|a| a.name == front) {
+                    for tev in typed_events {
+                        use flipper_ui::evdev::TypedEvent;
+                        match tev {
+                            TypedEvent::Char(ch) => {
+                                let seq = app.vkb_state.type_char(ch);
+                                app.session.tap_flipper_keys(&seq);
+                                app.session.stir();
+                            }
+                            TypedEvent::Backspace | TypedEvent::Delete => {
+                                let seq = app.vkb_state.backspace_n(1);
+                                app.session.tap_flipper_keys(&seq);
+                                app.session.stir();
+                            }
+                            TypedEvent::CtrlChar('u') => {
+                                let seq = app.vkb_state.backspace_n(80);
+                                app.session.tap_flipper_keys(&seq);
+                                app.session.stir();
+                            }
+                            TypedEvent::Enter => {
+                                app.session.tap_flipper_keys(&[FlipperKey::Run]);
+                                app.session.stir();
+                            }
+                            TypedEvent::Esc => {
+                                app.session.tap_flipper_keys(&[FlipperKey::Escape]);
+                                app.session.stir();
+                            }
+                            TypedEvent::Up => {
+                                app.vkb_state.observe_manual_key(FlipperKey::Up);
+                                app.session.tap_flipper_keys(&[FlipperKey::Up]);
+                                app.session.stir();
+                            }
+                            TypedEvent::Down => {
+                                app.vkb_state.observe_manual_key(FlipperKey::Down);
+                                app.session.tap_flipper_keys(&[FlipperKey::Down]);
+                                app.session.stir();
+                            }
+                            TypedEvent::Left => {
+                                app.vkb_state.observe_manual_key(FlipperKey::Left);
+                                app.session.tap_flipper_keys(&[FlipperKey::Left]);
+                                app.session.stir();
+                            }
+                            TypedEvent::Right => {
+                                app.vkb_state.observe_manual_key(FlipperKey::Right);
+                                app.session.tap_flipper_keys(&[FlipperKey::Right]);
+                                app.session.stir();
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                for event in pending_input.drain(..).chain(pending_remote.drain(..)) {
+                    if event.down && event.key == FlipperKey::AppSwitch {
+                        leave = Some(true);
+                    }
+                }
             } else if let Some(ev_src) = input.as_mut() {
-                while ev_src.poll_typed().is_some() {}
+                let mut typed_events = Vec::new();
+                while let Some(tev) = ev_src.poll_typed() {
+                    typed_events.push(tev);
+                }
+                for tev in typed_events {
+                    if tev == flipper_ui::evdev::TypedEvent::CtrlChar('k') {
+                        front_direct_kbd = !front_direct_kbd;
+                        if let Some(app) = wl_apps.iter_mut().find(|a| a.name == front) {
+                            app.direct_kbd = front_direct_kbd;
+                            app.session.stir();
+                        }
+                        wl_fresh = true;
+                        eprintln!(
+                            "app            {front} direct keyboard {}",
+                            if front_direct_kbd { "ON" } else { "OFF" }
+                        );
+                        continue;
+                    }
+                    if front_direct_kbd {
+                        if tev == flipper_ui::evdev::TypedEvent::Esc {
+                            front_direct_kbd = false;
+                            if let Some(app) = wl_apps.iter_mut().find(|a| a.name == front) {
+                                app.direct_kbd = false;
+                                app.session.stir();
+                            }
+                            wl_fresh = true;
+                            eprintln!("app            {front} direct keyboard OFF");
+                        } else if let Some(app) = wl_apps.iter_mut().find(|a| a.name == front) {
+                            app.session.send_typed(tev);
+                            app.session.stir();
+                        }
+                    }
+                }
+                if front_direct_kbd {
+                    for event in pending_input.drain(..) {
+                        if event.down && event.key == FlipperKey::AppSwitch {
+                            leave = Some(true);
+                        }
+                    }
+                }
             }
             for event in pending_input.drain(..).chain(pending_remote.drain(..)) {
                 if keylog {
@@ -6679,10 +6312,16 @@ fn panel(
                     // panel-sized greyscale frame, which is exactly what the sink takes.
                     // An app that asked for the status bar gets a copy with our own top
                     // rows painted in, which is the one case worth 36KB.
-                    let (wants_status, turn) = (app.status, app.rotate);
-                    let ready: &[flipper_ui::pixel::Gray8] = if wants_status {
+                    let (wants_status, turn, show_kbd_badge) =
+                        (app.status, app.rotate, app.direct_kbd);
+                    let ready: &[flipper_ui::pixel::Gray8] = if wants_status || show_kbd_badge {
                         app_view.copy_from_slice(flipper_ui::pixel::from_bytes(&bytes));
-                        paint_status(&mut app_view, &status_strip, status_long, turn);
+                        if wants_status {
+                            paint_status(&mut app_view, &status_strip, status_long, turn);
+                        }
+                        if show_kbd_badge {
+                            paint_direct_kbd_badge(&mut app_view);
+                        }
                         &app_view
                     } else {
                         flipper_ui::pixel::from_bytes(&bytes)
@@ -6931,7 +6570,6 @@ fn panel(
         // Wi-Fi passphrase with digits `4`..`8` never collides with softkey slots,
         // while keeping `Fn+Arrows` and `:8899` Web Remote softkeys active!
         if screen.get_screen() == Screen::TextInput
-            && usb_ask.is_none()
             && dialog.is_none()
             && switcher.is_none()
         {
@@ -6992,12 +6630,10 @@ fn panel(
             for tev in typed_batch {
                 let Some(kb_in) = kb.as_mut() else { break };
                 let before_text = kb_in.text.clone();
-                let warning = kb_warning!(kb_in);
                 let saveable = match &kb_for {
                     KbFor::Passphrase { .. } => {
                         wifi::passphrase_warning(&kb_in.text).is_empty()
                     }
-                    KbFor::Profile(_) => warning.is_empty(),
                     #[cfg(feature = "wayland")]
                     KbFor::App { .. } => true,
                 };
@@ -7063,15 +6699,6 @@ fn panel(
                             flipper_ui::keyboard::Exit::Cancel => None,
                         };
                         match &kb_for {
-                            KbFor::Profile(name) => {
-                                if let Some(menu) = boot.as_mut() {
-                                    menu.renamed(name, res.as_deref());
-                                    apply_boot(&screen, menu);
-                                }
-                                kb = None;
-                                press.cancel();
-                                screen.set_screen(Screen::Boot);
-                            }
                             KbFor::Passphrase { ssid, .. } => {
                                 if let Some(password) = res {
                                     let ssid = ssid.clone();
@@ -7151,36 +6778,8 @@ fn panel(
                     }
                 );
             }
-            // The USB-C question owns every key while it is up, over anything at all.
-            // The key that answers it has its release swallowed too, so the screen
-            // underneath never sees half a press.
-            if usb_ask.is_some() {
-                if !event.down {
-                    if swallow_release == Some(event.key) {
-                        swallow_release = None;
-                    }
-                    continue;
-                }
-                match event.key {
-                    FlipperKey::Up => usb_ask.as_mut().unwrap().0.up(),
-                    FlipperKey::Down => usb_ask.as_mut().unwrap().0.down(),
-                    FlipperKey::Escape | FlipperKey::Back => {
-                        swallow_release = Some(event.key);
-                        press.button(FlipperKey::Escape, 0, Instant::now() + flash);
-                    }
-                    FlipperKey::Ok | FlipperKey::Run => {
-                        swallow_release = Some(event.key);
-                        press.button(FlipperKey::Run, 4, Instant::now() + flash);
-                    }
-                    _ => {}
-                }
-                usb_dirty = true;
-                continue;
-            }
-
-            // The keyboard an app asked for owns every key, as the question above
-            // does: AppSwitch would leave it up with nobody looking, and Back is
-            // the keyboard's own. Done and Cancel answer the app.
+            // The keyboard an app asked for owns every key: AppSwitch would leave it up
+            // with nobody looking, and Back is the keyboard's own.
             #[cfg(feature = "wayland")]
             if matches!(kb_for, KbFor::App { .. }) {
                 if !event.down && wl_held.contains(&event.key) {
@@ -7496,6 +7095,7 @@ fn panel(
                                                 &apps,
                                                 &mut host,
                                                 &mut wl_apps,
+                                                &mut recents,
                                                 &args,
                                             );
                                             wl_since = Instant::now();
@@ -7843,7 +7443,7 @@ fn panel(
                     }
                     continue;
                 }
-                let total = open.rows(&applying).len() as i32;
+                let total = open.rows().len() as i32;
                 let max = (total - flipper_ui::theme::count::DETAIL_VISIBLE_ROWS).max(0);
                 if let detail::Live::Profile(p) = open {
                     if event.key != FlipperKey::Ptt {
@@ -7863,22 +7463,17 @@ fn panel(
                         detail_dirty = true;
                     }
                     FlipperKey::Run | FlipperKey::Ok
-                        if !open.buttons(&applying, detail_offset)[4].is_empty() =>
+                        if !open.buttons(detail_offset)[4].is_empty() =>
                     {
                         press.soft(FlipperKey::Run, 4, Instant::now() + flash);
                     }
                     FlipperKey::Escape | FlipperKey::Back => {
                         press.soft(FlipperKey::Escape, 0, Instant::now() + flash);
                     }
-                    // An adjustable row, acted on here rather than after a flash:
-                    // nothing is being opened, so the chevron blinks and the value
-                    // moves at once, as the Wi-Fi page's toggle does. A detail
-                    // screen has no cursor, so these reach the one row that takes
-                    // them wherever they are pressed.
-                    FlipperKey::View if !open.buttons(&applying, detail_offset)[1].is_empty() => {
+                    FlipperKey::View if !open.buttons(detail_offset)[1].is_empty() => {
                         press.soft(FlipperKey::View, 1, Instant::now() + flash);
                     }
-                    FlipperKey::Edit if !open.buttons(&applying, detail_offset)[3].is_empty() => {
+                    FlipperKey::Edit if !open.buttons(detail_offset)[3].is_empty() => {
                         press.soft(FlipperKey::Edit, 3, Instant::now() + flash);
                     }
                     FlipperKey::Left | FlipperKey::Right => {
@@ -8079,16 +7674,10 @@ fn panel(
                         FlipperKey::Run => press.only(4, Instant::now() + flash),
                         _ => {}
                     }
-                    let warning = kb_warning!(input);
-                    // A passphrase of a length WPA takes is sent even under the
-                    // AP's last refusal, which typing clears: only the AP can say
-                    // it is wrong.
                     let saveable = match &kb_for {
                         KbFor::Passphrase { .. } => {
                             wifi::passphrase_warning(&input.text).is_empty()
                         }
-                        KbFor::Profile(_) => warning.is_empty(),
-                        // Answered in a block of its own, before this one.
                         #[cfg(feature = "wayland")]
                         KbFor::App { .. } => true,
                     };
@@ -8105,21 +7694,6 @@ fn panel(
                     }
                     match (typed, &kb_for) {
                         (None, _) => kb_dirty = true,
-                        // A profile's rename, committed or abandoned: the menu is
-                        // told either way, since it is showing the name being
-                        // edited while this is up.
-                        (Some(text), KbFor::Profile(name)) => {
-                            if let Some(menu) = boot.as_mut() {
-                                menu.renamed(name, text.as_deref());
-                                apply_boot(&screen, menu);
-                            }
-                            kb = None;
-                            press.cancel();
-                            screen.set_screen(Screen::Boot);
-                        }
-                        // A passphrase. Joining takes as long as it takes, so the
-                        // page comes back with the spinner over its list rather
-                        // than the keyboard sitting there under a wash.
                         (Some(text), KbFor::Passphrase { ssid, .. }) => {
                             if let Some(password) = text {
                                 let ssid = ssid.clone();
@@ -8138,39 +7712,6 @@ fn panel(
                         }
                         #[cfg(feature = "wayland")]
                         (Some(_), KbFor::App { .. }) => {}
-                    }
-                }
-                continue;
-            }
-
-            if screen.get_screen() == Screen::Boot {
-                let Some(menu) = boot.as_mut() else { continue };
-                let outcome = menu.key(event);
-                // Push what the key changed. Only tick() did this before, which is
-                // every landing but no key at all: the cursor moved, the popup
-                // opened, and the panel went on showing the frame before it, which
-                // reads exactly like a screen ignoring its buttons.
-                if !matches!(outcome, flipper_ui::boot_menu::Outcome::Leave) {
-                    apply_boot(&screen, menu);
-                }
-                match outcome {
-                    flipper_ui::boot_menu::Outcome::Stay => {}
-                    // Back out to the menu this was opened from. The selection there
-                    // is left as it was: this screen never moved it, so restoring the
-                    // stack's copy would put the cursor wherever the last drill-in
-                    // happened to store.
-                    flipper_ui::boot_menu::Outcome::Leave => {
-                        close_boot!();
-                        let menu = stack.last().unwrap().0;
-                        demo::apply_menu(&screen, menu, &net_now);
-                        screen.set_screen(Screen::Menu);
-                    }
-                    // A rename needs a name, and the keyboard is this program's.
-                    flipper_ui::boot_menu::Outcome::Rename { name, label } => {
-                        kb = Some(flipper_ui::keyboard::TextInput::new("Profile name", &label));
-                        kb_for = KbFor::Profile(name);
-                        kb_dirty = true;
-                        screen.set_screen(Screen::TextInput);
                     }
                 }
                 continue;
@@ -8199,10 +7740,6 @@ fn panel(
                     | demo::Act::HdmiMode
                     | demo::Act::WebKvm
             );
-            let led = match row.act {
-                demo::Act::Led(group) => Some(group),
-                _ => None,
-            };
 
             match (on_menu_now, event.key) {
                 (true, FlipperKey::Back) | (true, FlipperKey::Escape) => {
@@ -8305,23 +7842,6 @@ fn panel(
                         demo::apply_menu(&screen, stack.last().unwrap().0, &net_now);
                     }
                 }
-                (true, FlipperKey::Left) | (true, FlipperKey::Right) if led.is_some() => {
-                    let group = led.unwrap();
-                    let up = event.key == FlipperKey::Right;
-                    if let Some(now) = flipper_ui::leds::read(group) {
-                        let next = flipper_ui::leds::step(now, up);
-                        if next != now {
-                            flipper_ui::leds::set(group, next);
-                            arrow = Some((
-                                if up { 2 } else { 1 },
-                                Instant::now()
-                                    + Duration::from_millis(timing::CHEVRON_FLASH_MS as u64),
-                            ));
-                            demo::apply_menu(&screen, stack.last().unwrap().0, &net_now);
-                        }
-                    }
-                }
-                (true, FlipperKey::Ok) | (true, FlipperKey::Run) if led.is_some() => {}
                 (true, FlipperKey::Ok) | (true, FlipperKey::Run) if is_step => {
                     let moved = match row.act {
                         demo::Act::Theme => {
@@ -8423,25 +7943,7 @@ fn panel(
                 // an app or the switcher in front it is covered, not asked, and a
                 // soft key pressed over there is not an answer to it.
                 let covered = switcher.is_some();
-                if let Some((choice, port)) = usb_ask.take() {
-                    usb_dirty = true;
-                    // The app underneath, if any, takes the panel back with its
-                    // current frame rather than waiting for its next one.
-                    #[cfg(feature = "wayland")]
-                    {
-                        wl_fresh = true;
-                    }
-                    if slot == Some(4) {
-                        if let Some(pick) = port.pick(choice.selected) {
-                            eprintln!("usb power      {pick:?}");
-                            let (tx, rx) = std::sync::mpsc::channel();
-                            std::thread::spawn(move || {
-                                let _ = tx.send(flipper_ui::usb_pd::apply(&port, &pick));
-                            });
-                            usb_applying = Some(rx);
-                        }
-                    }
-                } else if let Some(d) = dialog.take().filter(|_| !covered) {
+                if let Some(d) = dialog.take().filter(|_| !covered) {
                     if d.act == DialogAct::InstallDeps {
                         match (slot, deps.take()) {
                             // Install: run it, streaming output to the log.
@@ -8489,15 +7991,6 @@ fn panel(
                         let _ = flipper_ui::leds::cz::set_cap_uart(true);
                         eprintln!("action         enabled Cap UART & rebooting for GPS");
                         flipper_ui::system::reboot();
-                    } else if slot == Some(4) && d.act == DialogAct::ClearAirplane {
-                        net.set_airplane(false);
-                        // menu.js proceeds to the action the dialog interrupted.
-                        dialog = Some(Dialog {
-                            lines: vec!["5G Modem".into(), "is not ported yet".into()],
-                            left: "Back",
-                            right: "",
-                            act: DialogAct::None,
-                        });
                     } else if let DialogAct::Install(idx) = d.act {
                         // Confirmed, or backed out of. The queue is the runtime first
                         // and the app second, so a script is never on the device
@@ -8793,7 +8286,7 @@ fn panel(
                         FlipperKey::View
                             if !detail_qr
                                 && live.as_ref().is_some_and(|l| {
-                                    l.buttons(&applying, detail_offset)[1] == "Revisions"
+                                    l.buttons(detail_offset)[1] == "Revisions"
                                 }) =>
                         {
                             // The record System info already read, rather than
@@ -8870,7 +8363,7 @@ fn panel(
                         // Rollback deletes the newer build, so it asks first.
                         FlipperKey::Edit
                             if live.as_ref().is_some_and(|l| {
-                                l.buttons(&applying, detail_offset)[3] == "Rollback"
+                                l.buttons(detail_offset)[3] == "Rollback"
                             }) =>
                         {
                             if let Some(kept_lbl) = match &live {
@@ -8886,13 +8379,6 @@ fn panel(
                                     right: "Rollback",
                                     act: DialogAct::Rollback,
                                 });
-                            }
-                        }
-                        FlipperKey::Run => {
-                            if let Some(rx) = live.as_ref().and_then(|l| l.start_update()) {
-                                applying = detail::Applying::Fetching(0, 0);
-                                apply_rx = Some(rx);
-                                eprintln!("action         update starting");
                             }
                         }
                         // The channel, on the soft key its label sits over.
@@ -9149,17 +8635,24 @@ fn panel(
                             demo::apply_menu(&screen, next, &net_now);
                             eprintln!("menu           {}", next.title);
                         }
-                        demo::Act::Manager => {
-                            // A place a person settles into and comes back to, which
-                            // is what earns a card. It stays in the stack until Close
-                            // or Kill, the same as a tracked submenu.
+                        demo::Act::Manager | demo::Act::Store => {
+                            let open_store = matches!(row.act, demo::Act::Store);
                             recents.open(MANAGER_TITLE, flipper_ui::switcher::Kind::Screen);
                             apps = flipper_ui::bundle::discover_all(&flipper_ui::bundle::roots());
                             apps_dirty = true;
-                            mgr_install = false;
+                            mgr_install = open_store;
                             mgr_selected = 0;
                             mgr_scroll = 0;
                             mgr_info = None;
+                            if open_store && !matches!(shop, Shop::Opening(_)) {
+                                let (tx, rx) = std::sync::mpsc::channel();
+                                std::thread::spawn(move || {
+                                    let _ = tx.send(flipper_ui::catalogue::fetch_index());
+                                });
+                                shop = Shop::Opening(rx);
+                                mgr_offers = offer_notice("Looking for apps");
+                                mgr_pickable = false;
+                            }
                             apply_manager(
                                 &screen,
                                 &apps,
@@ -9171,7 +8664,10 @@ fn panel(
                             );
                             screen.set_screen(Screen::Manager);
                             press.cancel();
-                            eprintln!("screen         app manager");
+                            eprintln!(
+                                "screen         {}",
+                                if open_store { "flipper store" } else { "app manager" }
+                            );
                         }
                         demo::Act::Apps => {
                             // Read the folder again: a bundle copied onto the
@@ -9211,16 +8707,7 @@ fn panel(
                             parked = None;
                             detail_offset = 0;
                             detail_qr = false;
-                            // Build the rows now rather than waiting for the
-                            // poller: its first fetch can equal the value the
-                            // watch started with, in which case it never reports
-                            // dirty and the previous screen's rows would stay.
                             detail_dirty = true;
-                            applying = detail::Applying::No;
-                            apply_rx = None;
-                            // Push the crumb so the trail reads
-                            // "> Settings > Battery info", which is what the
-                            // prototype's stack-derived breadcrumb gives.
                             stack.last_mut().unwrap().1 = selected;
                             stack.last_mut().unwrap().2 = scroll;
                             let trail = demo::crumb(&stack, which.title());
@@ -9253,26 +8740,6 @@ fn panel(
                             press.cancel();
                             eprintln!("screen         wi-fi");
                         }
-                        demo::Act::Boot => {
-                            // The menu owns its own state, including the read it
-                            // starts here.
-                            //
-                            // No auto-start: this menu was opened by somebody
-                            // already using the machine, so there is nothing for a
-                            // timer to rescue and the only thing it could do is
-                            // take the session away from whoever opened it. The
-                            // standalone boot menu keeps it.
-                            let menu = flipper_ui::boot_menu::BootMenu::open(
-                                flipper_ui::theme::count::BOOT_VISIBLE_ROWS as i32,
-                                flipper_ui::boot_menu::AutoStart::Off,
-                                kernels,
-                            );
-                            apply_boot(&screen, &menu);
-                            boot = Some(menu);
-                            screen.set_breadcrumb("".into());
-                            screen.set_screen(Screen::Boot);
-                            eprintln!("screen         boot menu");
-                        }
                         demo::Act::Reboot => {
                             eprintln!("action         reboot");
                             flipper_ui::system::reboot();
@@ -9280,42 +8747,6 @@ fn panel(
                         demo::Act::Shutdown => {
                             eprintln!("action         shutdown");
                             flipper_ui::system::shutdown();
-                        }
-                        // Nothing to draw while this happens: the handover stops
-                        // us, so the last frame on the panel is this menu until
-                        // cog takes over.
-                        demo::Act::Flipctl2 => {
-                            eprintln!("action         flipctl2");
-                            flipper_ui::old_flipctl_loader::start();
-                        }
-                        // The prototype blocks this row while airplane mode is on
-                        // and offers to turn it off, rather than failing silently.
-                        demo::Act::Unported if row.label == "5G Modem" && net_now.airplane => {
-                            dialog = Some(Dialog {
-                                lines: vec![
-                                    "To use 5G Modem you need".into(),
-                                    "to turn off Airplane mode".into(),
-                                ],
-                                left: "Cancel",
-                                right: "Turn off",
-                                act: DialogAct::ClearAirplane,
-                            });
-                        }
-                        // Say so rather than doing nothing: a row that swallows
-                        // the key looks like a bug, and the prototype does have a
-                        // scene here.
-                        demo::Act::Unported => {
-                            dialog = Some(Dialog {
-                                lines: vec![row.label.into(), "is not ported yet".into()],
-                                left: "Back",
-                                right: "",
-                                act: DialogAct::None,
-                            });
-                        }
-                        demo::Act::UsbPower => {
-                            if let Some(port) = flipper_ui::usb_pd::Port::read() {
-                                ask_usb_power!(port);
-                            }
                         }
                         demo::Act::HostApp(bundle_key) => {
                             apps = flipper_ui::bundle::discover_all(&flipper_ui::bundle::roots());
@@ -9388,7 +8819,6 @@ fn panel(
                         }
                         demo::Act::Nothing
                         | demo::Act::Airplane
-                        | demo::Act::Led(_)
                         | demo::Act::Theme
                         | demo::Act::AppScale
                         | demo::Act::Backlight
@@ -9583,22 +9013,10 @@ fn panel(
                 continue;
             }
             let Some(input) = kb.as_mut() else { continue };
-            if input.touch(touch) {
-                // A tick per key the finger crossed, which is the prototype's
-                // one use of the motor.
-                if let Some(buzz) = buzz.as_mut() {
-                    // The lightest click the library has, cut short: it fires
-                    // once per key a stroke slides over, so it has to read as
-                    // texture rather than as an event.
-                    buzz.play(3, 10);
-                }
-            }
+            let _ = input.touch(touch);
             kb_dirty = true;
         }
 
-        // The text-input screen. Its cells are rebuilt only when something moved:
-        // the number row's wave, a press flash and the caret's blink are the only
-        // things that change on their own, and each says so.
         if screen.get_screen() == Screen::TextInput {
             if let Some(input) = kb.as_mut() {
                 let cursor_on = input.cursor_visible();
@@ -9610,38 +9028,6 @@ fn panel(
                     kb_cursor_shown = cursor_on;
                     let warning = kb_warning!(input);
                     apply_text_input(&screen, input, &warning, cursor_on);
-                }
-            }
-        }
-
-        // The boot menu, while it is the screen showing: everything that lands on
-        // its own -- the profile read, the popup's two reads, an action finishing,
-        // the countdown running out, the boot answering -- and then the view it
-        // produces, mapped onto this program's own components.
-        if screen.get_screen() == Screen::Boot {
-            if let Some(menu) = boot.as_mut() {
-                if menu.tick() {
-                    apply_boot(&screen, menu);
-                }
-                // The same acknowledgement the standalone menu gives, because it
-                // is the same menu and the same commitment: from here the machine
-                // is on its way to another kernel. A factory reset of the running
-                // profile ends the same way, by a reboot rather than a boot, and
-                // the standalone menu has no running profile to reset.
-                //
-                // On the edge, once, not once a frame: a reboot the system manager
-                // refuses puts the machine back in the menu, and the next thing it
-                // commits to has its own acknowledgement.
-                let view = menu.view();
-                let committing = !view.booting.is_empty() || view.going_down;
-                if committing != buzzed_boot {
-                    buzzed_boot = committing;
-                    if let Some(buzz) = buzz.as_mut().filter(|_| committing) {
-                        // A step above the per-key tick and below the hardest thing
-                        // the motor can do: the difference between saying "that is
-                        // happening now" and startling someone.
-                        buzz.play(2, 0);
-                    }
                 }
             }
         }
@@ -9725,7 +9111,7 @@ fn panel(
         } else if let Some(open) = live.as_ref() {
             if open.take_dirty() || detail_dirty {
                 detail_dirty = false;
-                let rows = open.rows(&applying);
+                let rows = open.rows();
                 let max =
                     (rows.len() as i32 - flipper_ui::theme::count::DETAIL_VISIBLE_ROWS).max(0);
                 detail_offset = detail_offset.clamp(0, max);
@@ -9740,77 +9126,20 @@ fn panel(
                 screen.set_detail_buttons(demo::labels(&if detail_qr {
                     ["Back", "", "", "", ""]
                 } else {
-                    open.buttons(&applying, detail_offset)
+                    open.buttons(detail_offset)
                 }));
                 let (at_start, at_end) = open.chevron_ends();
                 screen.set_detail_at_start(at_start);
                 screen.set_detail_at_end(at_end);
             }
-            if let Some(rx) = apply_rx.as_ref() {
-                // Every report the fetch thread has made since the last frame, so a
-                // download that outruns the panel shows its newest number rather
-                // than working through a queue one frame at a time.
-                loop {
-                    match rx.try_recv() {
-                        Ok(flipper_ui::update::Progress::Fetching(so_far, total)) => {
-                            applying = detail::Applying::Fetching(so_far, total);
-                            detail_dirty = true;
-                        }
-                        // On disk. What follows is the kexec, which does not return.
-                        Ok(flipper_ui::update::Progress::Ready(path)) => {
-                            eprintln!("action         update fetched to {}", path.display());
-                            applying = detail::Applying::Booting;
-                            detail_dirty = true;
-                        }
-                        Ok(flipper_ui::update::Progress::Failed(e)) => {
-                            eprintln!("action         update failed: {e}");
-                            applying = detail::Applying::Failed(e);
-                            apply_rx = None;
-                            detail_dirty = true;
-                            break;
-                        }
-                        Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                        // The thread is gone. On a real update this is the kexec
-                        // having happened, and nothing after it runs.
-                        Err(_) => {
-                            apply_rx = None;
-                            break;
-                        }
-                    }
-                }
-            }
         }
 
-        // A screen's pollers belong to the screen, so they are dropped here rather
-        // than at each way out of it. Every exit was supposed to do it itself and
-        // only the Escape key ever did: leaving the 5G Modem page through the deck
-        // left four subprocesses every two seconds running against a screen nobody
-        // was looking at, for as long as the session lasted.
-        //
-        // The deck counts as still being on the screen underneath it. It is an
-        // overlay the user comes back from, and dropping the watch there would put
-        // them back on a page frozen at whatever it last read.
-        //
-        // One case this does not catch: an app in front leaves the screen enum
-        // alone, by design -- an app draws its own screen and there is none of ours
-        // for it to be. A page whose app was launched over it keeps polling.
         if live.is_some()
             && !matches!(screen.get_screen(), Screen::Detail | Screen::Ethernet | Screen::Switcher)
         {
             live = None;
             eth_open = false;
             eth_scroll = 0.0;
-        }
-        // Stepped out of rather than backed out of: the deck, an app launched over
-        // it, anything that changes the screen without the menu's own Back. Same
-        // principle as a screen's pollers, and the same two exceptions -- the deck
-        // is an overlay the user returns from, and a rename is this menu's own
-        // keyboard with its list still behind it.
-        if boot.is_some()
-            && !matches!(screen.get_screen(), Screen::Boot | Screen::Switcher)
-            && !(screen.get_screen() == Screen::TextInput && matches!(kb_for, KbFor::Profile(_)))
-        {
-            close_boot!();
         }
         if wifi_live.is_some()
             && !matches!(screen.get_screen(), Screen::Wifi | Screen::Switcher)
@@ -10111,22 +9440,7 @@ fn panel(
             screen.set_modal_left(dialog.as_ref().map_or("", |d| d.left).into());
             screen.set_modal_right(dialog.as_ref().map_or("", |d| d.right).into());
         }
-        // The USB-C question sits over any dialog, and the flash is its own.
-        screen.set_modal_pressed_slot(if usb_ask.is_some() { -1 } else { press.dialog_slot() });
-        screen.set_choice_pressed_slot(if usb_ask.is_some() { press.dialog_slot() } else { -1 });
-        if usb_dirty {
-            usb_dirty = false;
-            match usb_ask.as_ref() {
-                Some((choice, _)) => {
-                    apply_choice(&screen, choice);
-                    screen.set_choice_open(true);
-                }
-                None => {
-                    screen.set_choice_open(false);
-                    screen.set_choice_has_backdrop(false);
-                }
-            }
-        }
+        screen.set_modal_pressed_slot(press.dialog_slot());
         screen.set_detail_pressed_slot(if screen.get_screen() == Screen::Detail {
             press.soft_slot()
         } else {
@@ -10191,7 +9505,6 @@ fn panel(
         #[cfg(feature = "wayland")]
         let app_owns_panel = wl_front.is_some()
             && wl_drawn
-            && usb_ask.is_none()
             && !matches!(kb_for, KbFor::App { .. });
         #[cfg(not(feature = "wayland"))]
         let app_owns_panel = false;
@@ -10292,10 +9605,8 @@ fn panel(
             || installing.is_some()
             || deps.is_some()
             || wifi_op.is_some()
-            || apply_rx.is_some()
             || !matches!(shop, Shop::Closed | Shop::Open(_) | Shop::Shut)
             || (screen.get_screen() == Screen::Wifi && !matches!(wifi_modal, wifi::Modal::None))
-            || boot.is_some()
             || tab_down_since.is_some()
             || auto;
         let wait_for = if fast_ui {
@@ -10398,7 +9709,6 @@ fn panel(
     _headless: bool,
     _peer: Option<String>,
     _wayland: bool,
-    _kernels: flipper_ui::boot::Kernels,
 ) -> std::io::Result<()> {
     Err(std::io::Error::other("rebuild with --features device,slint"))
 }

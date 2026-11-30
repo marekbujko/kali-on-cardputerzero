@@ -9,6 +9,9 @@
 //!     (`wlan0`, `usb0`, `br-lan`, ARP neighbors, open TCP sockets, gateway), letting
 //!     users test multi-app `Tab` **App Switcher** live cards immediately.
 
+mod bt_hid;
+mod sysmon;
+
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -428,12 +431,8 @@ impl NetMatrix {
         let arp = arp_neighbors();
         let tcp = tcp_listening_count();
         let gadget = UsbArsenal::active_gadget_summary();
-        let profile = booted_subvol();
 
         let mut rows = Vec::new();
-        if !profile.is_empty() {
-            rows.push(heading("Profile", &profile));
-        }
         rows.push(pair("wlan0", if wlan.is_empty() { "down" } else { &wlan }));
         rows.push(pair("usb0 OTG", if usb.is_empty() { &gadget } else { &usb }));
         if !br.is_empty() {
@@ -1016,19 +1015,6 @@ fn tcp_listening_count() -> usize {
     std::fs::read_to_string("/proc/net/tcp")
         .map(|s| s.lines().skip(1).filter(|l| l.split_whitespace().nth(3) == Some("0A")).count())
         .unwrap_or(0)
-}
-
-fn booted_subvol() -> String {
-    let Ok(out) = Command::new("findmnt").args(["-no", "SOURCE", "/"]).output() else {
-        return String::new();
-    };
-    let s = String::from_utf8_lossy(&out.stdout);
-    s.trim()
-        .split('[')
-        .nth(1)
-        .and_then(|r| r.strip_suffix(']'))
-        .map(|r| r.trim_start_matches('/').to_string())
-        .unwrap_or_default()
 }
 
 unsafe fn libc_euid() -> u32 {
@@ -2293,7 +2279,18 @@ fn parse_flipper_ir(text: &str) -> Vec<IrSignal> {
     out
 }
 
-flipctl_app::main!(DynApp(main_entry()));
+flipctl_app::pages!();
+
+fn main() -> Result<(), slint::PlatformError> {
+    let has = |f: &str| std::env::args().any(|a| a == f);
+    if has("--sysmon") {
+        sysmon::run()
+    } else if has("--bt-hid") {
+        bt_hid::run()
+    } else {
+        flipctl_pages::run(DynApp(main_entry()))
+    }
+}
 
 #[cfg(test)]
 mod tests {

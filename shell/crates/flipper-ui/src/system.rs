@@ -101,13 +101,34 @@ pub fn shutdown() -> Receiver<String> {
     spawn_transient("systemctl poweroff")
 }
 
-/// One sysfs write, through sudo: the nodes are root's and flipctl runs as user.
+/// Run a command as root (`sudo -n` when not already uid 0) and return stdout on success.
+pub fn sudo_stdout(args: &[&str]) -> Option<String> {
+    let mut cmd = if unsafe { libc::geteuid() } == 0 {
+        let mut c = Command::new(args[0]);
+        c.args(&args[1..]);
+        c
+    } else {
+        let mut c = Command::new("sudo");
+        c.arg("-n").args(args);
+        c
+    };
+    let out = cmd.stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// One sysfs write, through sudo: the nodes are root's and czctl runs as user.
 pub fn write_sysfs(path: &Path, value: &str) -> Result<(), String> {
     let path = path.to_string_lossy();
-    let out = crate::boot::tool(&["sh", "-c", "echo \"$1\" > \"$2\"", "sh", value, &path])
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("{path}: {e}"))?;
+    let mut cmd = if unsafe { libc::geteuid() } == 0 {
+        let mut c = Command::new("sh");
+        c.args(["-c", "echo \"$1\" > \"$2\"", "sh", value, &path]);
+        c
+    } else {
+        let mut c = Command::new("sudo");
+        c.args(["-n", "sh", "-c", "echo \"$1\" > \"$2\"", "sh", value, &path]);
+        c
+    };
+    let out = cmd.stdin(Stdio::null()).output().map_err(|e| format!("{path}: {e}"))?;
     if out.status.success() {
         Ok(())
     } else {

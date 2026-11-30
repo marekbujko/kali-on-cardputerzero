@@ -485,16 +485,7 @@ const CHARGER: &str = "/sys/class/power_supply/bq257xx-charger";
 /// name on this machine, and the idle screen showing `Desktop__Desktop-clone__` where
 /// the menu shows `[Desktop clone]` makes the same profile look like two.
 pub fn booted_profile() -> String {
-    read("/proc/self/mountinfo")
-        .unwrap_or_default()
-        .lines()
-        .find_map(|line| {
-            let mut field = line.split_whitespace();
-            let root = field.nth(3)?;
-            (field.next()? == "/").then_some(root)
-        })
-        .map(|root| crate::boot::display_name(root.trim_start_matches('/')))
-        .unwrap_or_default()
+    String::new()
 }
 
 /// Every interface that has an address, each with all of them.

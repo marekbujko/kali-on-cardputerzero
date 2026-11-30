@@ -991,44 +991,10 @@ pub struct Source {
     pub revision: String,
 }
 
-/// The installer's record, as the metadata partition holds it now. It takes root
-/// and a subprocess, so it is not part of [`system`]: read it once per look, not
-/// every poll. Empty without one, or without the tool to read it.
+/// Installer build metadata (unused on CardputerZero, kept as empty default).
 pub fn install() -> Install {
-    crate::boot::sudo(&["flipmeta", "get", "install"])
-        .map(|json| parse_install(&json))
-        .unwrap_or_default()
-}
-
-/// `flipmeta get install`: `bundle` for a bundle install, `components` for a custom
-/// one, each holding the `build` and `sourcestamps` records of its manifest.
-pub fn parse_install(text: &str) -> Install {
-    use crate::update::json;
-    let read = |name: &str, part: &str| {
-        let build = json::object(part, "build").unwrap_or("");
-        let field = |record: &str, key: &str| json::string(record, key).unwrap_or_default();
-        Installed {
-            name: name.to_string(),
-            number: json::number(build, "number"),
-            built: field(build, "timestamp"),
-            sources: json::records(part, "sourcestamps")
-                .into_iter()
-                .map(|s| Source {
-                    codebase: field(s, "codebase"),
-                    branch: field(s, "branch"),
-                    revision: field(s, "revision"),
-                })
-                .collect(),
-        }
-    };
-    let bundle = json::object(text, "bundle")
-        .map(|b| read(&json::string(b, "channel").unwrap_or_default(), b));
-    let parts = json::object(text, "components")
-        .map(|c| {
-            PARTS.iter().filter_map(|name| json::object(c, name).map(|p| read(name, p))).collect()
-        })
-        .unwrap_or_default();
-    Install { bundle, parts }
+    let _ = PARTS;
+    Install::default()
 }
 
 /// The UFS the system runs from.
@@ -1747,7 +1713,7 @@ pub fn sd_switch_of(status: &[u8; 64]) -> SdSwitch {
 /// command, so it is read once per card, not every poll. Empty when it cannot be.
 pub fn sd_switch() -> SdSwitch {
     let Ok(exe) = std::env::current_exe() else { return SdSwitch::default() };
-    crate::boot::sudo(&[&exe.to_string_lossy(), "sd-modes"])
+    crate::system::sudo_stdout(&[&exe.to_string_lossy(), "sd-modes"])
         .map(|out| SdSwitch::from_text(&out))
         .unwrap_or_default()
 }
@@ -2220,53 +2186,6 @@ mod system_tests {
         assert_eq!(sd_kind(64_000_000_000), "SDXC");
         assert_eq!(sd_kind(16_000_000_000), "SDHC");
         assert_eq!(sd_kind(1_000_000_000), "SD");
-    }
-
-    #[test]
-    fn a_custom_install_reads_as_its_builds_in_order() {
-        let json = r#"{"mode":"custom","components":{
-            "boot-menu":{"build":{"builder":"falcon-bootmenu","number":23,
-                "timestamp":"2026-10-10T02:19:12Z"},"sourcestamps":[
-                {"codebase":"boot-menu","repository":"https://github.com/flipperdevices/flipperos-boot-menu.git",
-                 "branch":"dev","revision":"d31d71845fe48668fdeb1e684b359ecc761696b9"},
-                {"codebase":"u-boot","repository":"https://github.com/flipperdevices/u-boot.git",
-                 "branch":"rk3576","revision":"3dae058f611872bfe6ced6cadc7c5e794304568e"}]},
-            "u-boot":{"build":{"builder":"uboot","number":771,
-                "timestamp":"2026-10-12T16:57:08Z"},"sourcestamps":[
-                {"codebase":"buildscripts","repository":"https://github.com/flipperdevices/flipperone-linux-build-scripts",
-                 "branch":"refs/pull/189/head","revision":"e25025a2460ff064118fdeb132f676b00cea4623"}]}}}"#;
-        let install = parse_install(json);
-        assert_eq!(install.bundle, None);
-        let names: Vec<&str> = install.parts.iter().map(|p| p.name.as_str()).collect();
-        assert_eq!(names, ["u-boot", "boot-menu"]);
-        let menu = &install.parts[1];
-        assert_eq!(menu.number, Some(23));
-        assert_eq!(menu.built, "2026-10-10T02:19:12Z");
-        assert_eq!(menu.sources.len(), 2);
-        assert_eq!(
-            menu.sources[0],
-            Source {
-                codebase: "boot-menu".into(),
-                branch: "dev".into(),
-                revision: "d31d71845fe48668fdeb1e684b359ecc761696b9".into(),
-            }
-        );
-        assert_eq!(install.parts[0].sources[0].branch, "refs/pull/189/head");
-    }
-
-    #[test]
-    fn a_bundle_install_reads_as_its_channel_and_one_build() {
-        let json = r#"{"mode":"bundle","bundle":{"name":"flipperone-update",
-            "version":"20260812-83ddb68","channel":"nightly",
-            "build":{"builder":"update-bundle","number":15,"timestamp":"2026-08-12T03:00:00Z"},
-            "sourcestamps":[{"codebase":"u-boot","branch":"rk3576","revision":"fddd7e0"}]}}"#;
-        let install = parse_install(json);
-        assert!(install.parts.is_empty());
-        let bundle = install.bundle.expect("a bundle");
-        assert_eq!(bundle.name, "nightly");
-        assert_eq!(bundle.number, Some(15));
-        assert_eq!(bundle.sources[0].codebase, "u-boot");
-        assert!(parse_install("").is_empty());
     }
 
     #[test]

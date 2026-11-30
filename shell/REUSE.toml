@@ -27,7 +27,6 @@ path = [
     "rustfmt.toml",
     "bin/**",
     "crates/**",
-    "apps/**",
     "ci/**",
     "scripts/**",
     "tools/**",
@@ -41,14 +40,9 @@ SPDX-License-Identifier = "MIT"
 # terms, as the file itself states. Use "override" (not "aggregate") so the
 # SPDX-License-Identifier lines *inside* the reproduced license texts (e.g. the
 # Unicode-3.0 header) are not mistaken for this file's own license.
-#
-# Every app that ships as a bundle carries one of its own, and they are the same
-# kind of file: covered here rather than by the `apps/**` block above, which
-# aggregates and so would read those embedded headers as the file's own terms.
 [[annotations]]
 path = [
     "THIRD-PARTY-LICENSES.md",
-    "apps/*/THIRD-PARTY-LICENSES.md",
 ]
 precedence = "override"
 SPDX-FileCopyrightText = "2026 Flipper FZCO and the respective crate authors"

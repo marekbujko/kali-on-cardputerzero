@@ -13,19 +13,17 @@ import { Modal } from "modal.slint";
 import { DetailBody, DetailRow } from "detail.slint";
 import { EthernetBody, EthLink, EthDetailRow } from "ethernet.slint";
 import { WifiBody, WifiRow, WifiNetRow, WifiDetailRow } from "wifi.slint";
-import { BootBody, BootRow, BootPopupRow } from "boot.slint";
 import { TextInputBody, KbCell } from "keyboard.slint";
 import { SwitcherBody, SwitchCard } from "switcher.slint";
 import { CardsBody, CardItem } from "card.slint";
-import { ChoicePopup, ChoiceView, ChoiceRow, ChoiceLine } from "choice.slint";
 
-export { FlipperTheme, ListItem, IdleLine, DetailRow, EthLink, EthDetailRow, WifiRow, WifiNetRow, WifiDetailRow, BootRow, BootPopupRow, KbCell, SwitchCard, CardItem, ChoiceView, ChoiceRow, ChoiceLine }
+export { FlipperTheme, ListItem, IdleLine, DetailRow, EthLink, EthDetailRow, WifiRow, WifiNetRow, WifiDetailRow, KbCell, SwitchCard, CardItem }
 
 // Idle is the root. The menu opens over it and the app list over that. There are no
 // screens for an app to be shown on: an app draws its own, and what flipctl puts up
 // while one is running is the app's own frame. `app_log` is ours, the log of an
 // install.
-export enum Screen { idle, menu, detail, ethernet, wifi, boot, apps, app_log, text_input, switcher, manager, manager_info }
+export enum Screen { idle, menu, detail, ethernet, wifi, apps, app_log, text_input, switcher, manager, manager_info }
 
 export component Root inherits Window {
     width: FlipperTheme.panel_w;
@@ -154,37 +152,6 @@ export component Root inherits Window {
     in property <int> wifi_modal_bar_visible;
     in property <int> wifi_modal_bar_offset;
 
-    // The boot menu, which draws a header instead of the status bar.
-    in property <[BootRow]> boot_rows;
-    in property <int> boot_selected;
-    in property <int> boot_scroll;
-    in property <int> boot_countdown: -1;
-    in property <int> boot_remaining;
-    in property <[string]> boot_buttons;
-    in property <int> boot_pressed_slot: -1;
-    in property <bool> boot_loading;
-    in property <int> boot_spin_frame;
-    // Non-empty while a profile is being kexec'd, which takes the whole panel.
-    in property <string> boot_booting;
-    // The Info or Edit popup over the boot menu.
-    in property <bool> boot_popup_open;
-    in property <string> boot_popup_title;
-    in property <int> boot_popup_icon;
-    in property <length> boot_popup_icon_w;
-    in property <length> boot_popup_icon_h;
-    in property <string> boot_popup_size_number;
-    in property <string> boot_popup_size_unit;
-    in property <bool> boot_popup_show_size: true;
-    in property <length> boot_popup_size_slot_w;
-    in property <[BootPopupRow]> boot_popup_rows;
-    in property <[string]> boot_popup_message;
-    in property <string> boot_popup_hint;
-    in property <length> boot_popup_w;
-    in property <length> boot_popup_body_h;
-    in property <int> boot_popup_scroll_total;
-    in property <int> boot_popup_scroll_visible;
-    in property <int> boot_popup_scroll_offset;
-
     // The text-input screen: a field and the on-screen keyboard.
     in property <string> kb_title;
     in property <string> kb_text;
@@ -219,16 +186,6 @@ export component Root inherits Window {
     in property <string> modal_left;
     in property <string> modal_right;
     in property <int> modal_pressed_slot: -1;
-
-    // A question asked of whoever is holding the device, over anything at all: the
-    // switcher, a dialog, a hosted app. `choice_backdrop` is that app's last frame.
-    in property <bool> choice_open;
-    in property <ChoiceView> choice_view;
-    in property <[ChoiceRow]> choice_rows;
-    in property <[ChoiceLine]> choice_hints;
-    in property <image> choice_backdrop;
-    in property <bool> choice_has_backdrop;
-    in property <int> choice_pressed_slot: -1;
 
     idle := IdleBody {
         visible: root.screen == Screen.idle;
@@ -445,38 +402,6 @@ export component Root inherits Window {
         empty_text: root.switch_empty;
     }
 
-    if root.screen == Screen.boot: BootBody {
-        heading: "OS Profiles";
-        rows: root.boot_rows;
-        selected: root.boot_selected;
-        scroll: root.boot_scroll;
-        pressed: root.pressed;
-        countdown: root.boot_countdown;
-        remaining: root.boot_remaining;
-        buttons: root.boot_buttons;
-        pressed_slot: root.boot_pressed_slot;
-        loading: root.boot_loading;
-        spin_frame: root.boot_spin_frame;
-        booting: root.boot_booting;
-        popup_open: root.boot_popup_open;
-        popup_title: root.boot_popup_title;
-        popup_icon: root.boot_popup_icon;
-        popup_icon_w: root.boot_popup_icon_w;
-        popup_icon_h: root.boot_popup_icon_h;
-        popup_size_number: root.boot_popup_size_number;
-        popup_size_unit: root.boot_popup_size_unit;
-        popup_show_size: root.boot_popup_show_size;
-        popup_size_slot_w: root.boot_popup_size_slot_w;
-        popup_rows: root.boot_popup_rows;
-        popup_message: root.boot_popup_message;
-        popup_hint: root.boot_popup_hint;
-        popup_w: root.boot_popup_w;
-        popup_body_h: root.boot_popup_body_h;
-        popup_scroll_total: root.boot_popup_scroll_total;
-        popup_scroll_visible: root.boot_popup_scroll_visible;
-        popup_scroll_offset: root.boot_popup_scroll_offset;
-    }
-
     if root.screen == Screen.menu: MenuBody {
         battery: root.battery;
         charging: root.charging;
@@ -528,15 +453,5 @@ export component Root inherits Window {
         source-clip-y: root.app_spin * (FlipperTheme.spin_h / 1px);
         source-clip-width: FlipperTheme.spin_w / 1px;
         source-clip-height: FlipperTheme.spin_h / 1px;
-    }
-
-    // Last, so nothing draws over it, the app-start spinner included.
-    if root.choice_open: ChoicePopup {
-        view: root.choice_view;
-        rows: root.choice_rows;
-        hints: root.choice_hints;
-        backdrop: root.choice_backdrop;
-        has_backdrop: root.choice_has_backdrop;
-        pressed_slot: root.choice_pressed_slot;
     }
 }

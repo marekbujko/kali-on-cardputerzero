@@ -57,10 +57,6 @@ fn serves_the_page_and_the_device_photo() {
             key.name()
         );
     }
-
-    let (status, body) = request(addr, "GET /device.png HTTP/1.1\r\nHost: x\r\n\r\n");
-    assert!(status.contains("200"), "photo status: {status}");
-    assert_eq!(&body[1..4], b"PNG", "device.png is a PNG");
 }
 
 /// With nobody watching, a commit must do no work. That is what lets the view be

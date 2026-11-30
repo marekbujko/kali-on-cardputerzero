@@ -481,7 +481,7 @@ fn serve(
     shared: &Arc<Shared>,
     tx: &Sender<KeyEvent>,
     raw_tx: &Sender<RawKeyEvent>,
-    assets: &PathBuf,
+    _assets: &PathBuf,
     peer: Option<&str>,
     auth: Option<&AuthConfig>,
 ) -> std::io::Result<()> {
@@ -704,21 +704,6 @@ fn serve(
             None => {
                 write_response(&mut stream, "404 Not Found", "text/plain", b"no --peer configured")
             }
-        },
-        ("GET", "/device.png") => match std::fs::read(assets.join("device.png")) {
-            // 2 MB, and identical for the life of the build. Served from disk so
-            // it never enters a binary, and cacheable so a page reload does not
-            // re-fetch it.
-            // The photo never changes; a day is fine.
-            Ok(bytes) => write_cached(&mut stream, "image/png", &bytes, 86_400),
-            // A missing photo should not take the view down: the panel still
-            // renders, just without its surround.
-            Err(_) => write_response(
-                &mut stream,
-                "404 Not Found",
-                "text/plain",
-                b"device.png not installed",
-            ),
         },
         ("GET", "/stream") => stream_frames(stream, shared),
         // Install and remove, each naming one app and answering when it is done.
