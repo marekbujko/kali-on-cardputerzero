@@ -174,7 +174,7 @@ You do not need to clone this repository or re-flash your microSD card to update
   - **Terminals & TUIs**: `Terminal (Zsh)` (`cz-term` ProFont `53x14` / `45x11` / `53x15` / `80x24` from [`u8g2`](https://github.com/olikraus/u8g2) BDF glyphs with live `Ctrl+Alt+F` font zoom), `Term 80x24 (Dense)`, `Kali QuickMenu` (`cz-kali-menu`), `BadUSB & ISOs` (`cz-badusb --menu`), and `Kali Packages` (`cz-kali-pkgs`).
 - **Unified `Apps` (`Menu -> Apps`) & `App Manager` (`Settings -> App Manager`)**:
   - **`Menu -> Apps`**: sorts built-in Kali Wayland apps, official and Store-installed [CardputerZero](https://github.com/CardputerZero) M5 apps (`Camera`, `Recorder`, `Files`, `Calculator`, `Compass`, `ZClaw`, `IR Remote`, `IR Chat`, `LoRa`, `GPS`, `NFC`, `SubG Chat`), and Flipper apps into shared category folders (`Media`, `Network`, `System`, `Tools`, `USB`, `Wireless`, `Games`).
-  - **`Settings -> App Manager`**: inspect app sizes, run apps, and uninstall user-added M5 `.deb` packages or Flipper bundles (`[8] View` -> `Uninstall`), open **`[6] M5 Store`** (`M5CardputerZero-AppStore`) on `/dev/fb_lcd`, or switch to **`[7] Flipper`** to download apps from [`flipperdevices/flipctl-apps`](https://github.com/flipperdevices/flipctl-apps).
+  - **`Settings -> App Manager`**: single place to check app sizes, uninstall apps you added, open **`[6] M5 Store`**, or browse **`[7] Flipper`** apps.
 - **Cardputer HW (`Menu -> Cardputer HW`)**:
   - Dedicated strictly to hardware controls and power rails: `Audio Volume`, `LCD Backlight`, `LCD Timeout` (synced with `~/.config/cardputerzero/config.json`), `USB OTG Gadget`, `HDMI Desktop`, `EXT 5V Rail`, `Grove 5V Out`, `Grove Pin Mode`, `USB-C OTG Mux`, and `14P Cap UART` (`cz-cap-uart on|off|status` to switch `/dev/ttyS0` between 14-pin serial Cap mode and 150 MHz idle battery-save mode).
 - **Try M5 Apps with the Stock M5 Launcher (`Menu -> M5 Launcher`)**:
@@ -185,6 +185,24 @@ You do not need to clone this repository or re-flash your microSD card to update
   sudo cz-ui-mode applaunch   # Open a temporary M5 Launcher session from SSH or terminal
   cz-ui-mode status           # Show which screen is active, Stealth Mode, and Web KVM status
   ```
+
+### How to Use `App Manager` & the Two App Stores
+
+All installed apps appear together in **`Menu -> Apps`**, sorted into category folders (`Media`, `Network`, `System`, `Tools`, `USB`, `Wireless`, `Games`). M5 apps show an `m5` label on the right, and script apps show their language (`py`, `sh`).
+
+To install new apps or remove ones you no longer want, open **`Menu -> Settings -> App Manager`**:
+
+- **Install M5 CardputerZero apps (`[6] M5 Store`)**:
+  1. Press physical key **`6`** (**`M5 Store`**) to open the CardputerZero AppStore right on the screen.
+  2. Browse or search, install any M5 app, and exit back to `App Manager` (`Esc` from the store's main screen, or hold `Esc` for `2.8s`).
+  3. Newly installed M5 apps show up right away in `App Manager` and inside **`Menu -> Apps`** under their matching category folder.
+- **Install Flipper apps (`[7] Flipper`)**:
+  1. Press physical key **`7`** (**`Flipper`**) to switch to the [`flipperdevices/flipctl-apps`](https://github.com/flipperdevices/flipctl-apps) catalogue (press **`7`** / **`Installed`** anytime to switch back).
+  2. Highlight an app and press **`Enter`** (or **`8`** / **`Install`**) to download it into `~/Apps`. *(Note: Flipper apps are built for Flipper One first, so apps that need Flipper One-specific hardware will tell you before starting.)*
+- **Check size, run, or uninstall an app (`[8] View` or `Enter`)**:
+  1. On the **`Installed`** list in `App Manager`, highlight an app and press **`Enter`** (or **`8`** / **`View`**) to see its type, location, and disk space used.
+  2. Press **`7`** (**`Run`**) to launch it, or **`8`** (**`Uninstall`**) to remove any M5 Store `.deb` app or Flipper app you installed. Preinstalled system apps do not show `Uninstall`, so you cannot remove core image tools by mistake.
+  3. *(Optional)* When Web KVM (`:8899`) is turned on, you can also open `http://10.55.0.1:8899/apps` in your browser to view, launch, install, or uninstall apps from a computer.
 
 ---
 
