@@ -35,6 +35,30 @@ pub enum Rotate {
     Right,
 }
 
+/// Direct `/dev/fb_lcd` launch specification for native M5 CardputerZero apps.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct FbdevExec {
+    /// Executable path (e.g. `/usr/bin/camera_app` or `/usr/bin/sudo`).
+    pub prog: String,
+    /// Command-line arguments (stripped of freedesktop `%u`/`%f` field codes).
+    pub args: Vec<String>,
+    /// Whether `.desktop` requested `Terminal=true` (wrapped in `cz-flipper-term`).
+    pub terminal: bool,
+    /// Optional working directory override.
+    pub work_dir: Option<PathBuf>,
+}
+
+/// Debian package ownership metadata for `.deb`-installed M5 apps.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct DebMeta {
+    /// Debian package name (`dpkg-query -S`), or empty when unowned.
+    pub name: String,
+    /// Installed package size in bytes (`Installed-Size * 1024`).
+    pub installed_bytes: u64,
+    /// True for preinstalled base packages (`applaunch`, `camera`, `m5cardputerzero-*`).
+    pub shipped: bool,
+}
+
 /// An app found on disk, before it runs.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct AppEntry {
@@ -110,6 +134,10 @@ pub struct AppEntry {
     /// scripts flipctl could not otherwise find the manifest in. Only needed for a
     /// marker outside the handful tried by default.
     pub comment: String,
+    /// Direct `/dev/fb_lcd` execution spec when this entry is a native M5 fbdev app.
+    pub fbdev: Option<FbdevExec>,
+    /// Owning Debian package metadata when this entry comes from an M5 `.deb`.
+    pub deb_pkg: Option<DebMeta>,
 }
 
 impl AppEntry {
@@ -155,7 +183,11 @@ impl AppEntry {
     /// Python one, `js` beside a JavaScript one, and the same word the message names
     /// when nothing provides it.
     pub fn tag(&self) -> &str {
-        &self.runtime
+        if self.runtime.is_empty() && self.fbdev.is_some() {
+            "m5"
+        } else {
+            &self.runtime
+        }
     }
 
     pub fn icon_path(&self) -> Option<PathBuf> {
@@ -165,20 +197,30 @@ impl AppEntry {
     /// Whether the image put this here. A shipped app is the profile's, updates
     /// with it, and is not the user's to remove.
     pub fn shipped(&self) -> bool {
-        crate::bundle::shipped(&self.bundle)
+        if let Some(deb) = &self.deb_pkg {
+            deb.shipped
+        } else {
+            crate::bundle::shipped(&self.bundle)
+        }
     }
 
     /// What this app occupies: the file itself, what it has written while running,
     /// and what flipctl keeps about it.
     pub fn footprint(&self) -> Footprint {
+        let file = self
+            .deb_pkg
+            .as_ref()
+            .filter(|d| d.installed_bytes > 0)
+            .map_or_else(|| tree_size(&self.bundle), |d| d.installed_bytes);
         Footprint {
-            file: tree_size(&self.bundle),
+            file,
             data: tree_size(&self.work_dir()),
             cache: tree_size(&crate::bundle::cache_dir(&self.key)),
         }
     }
 
-    /// Remove the app: its file, its working directory and its cache.
+    /// Remove the app: its file (or user-installed M5 `.deb` package), its working
+    /// directory and its cache.
     ///
     /// Only the user's own. A shipped app is refused rather than attempted, because
     /// the failure would otherwise be a permissions error on a path the person did
@@ -193,7 +235,34 @@ impl AppEntry {
                 "part of the image",
             ));
         }
-        std::fs::remove_file(&self.bundle)?;
+        if let Some(deb) = &self.deb_pkg {
+            if !valid_deb_name(&deb.name) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "invalid package name",
+                ));
+            }
+            let out = Command::new("sudo")
+                .args(["-n", "apt-get", "remove", "-y", "--", &deb.name])
+                .env("DEBIAN_FRONTEND", "noninteractive")
+                .stdin(Stdio::null())
+                .output()?;
+            if !out.status.success() {
+                let err_text = String::from_utf8_lossy(&out.stderr);
+                let out_text = String::from_utf8_lossy(&out.stdout);
+                let why = err_text
+                    .lines()
+                    .rev()
+                    .chain(out_text.lines().rev())
+                    .map(str::trim)
+                    .find(|l| !l.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("apt-get exited with {}", out.status));
+                return Err(std::io::Error::other(why));
+            }
+        } else {
+            std::fs::remove_file(&self.bundle)?;
+        }
         for dir in [self.work_dir(), crate::bundle::cache_dir(&self.key)] {
             if dir.is_dir() {
                 std::fs::remove_dir_all(&dir)?;
@@ -329,11 +398,24 @@ pub fn has_raw_gadget() -> bool {
         .any(|rel| mod_dir.join(rel).exists())
 }
 
+/// Strict Debian package name check (`[a-z0-9][a-z0-9.+-]+`).
+pub(crate) fn valid_deb_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    let Some(first) = bytes.next() else { return false };
+    if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
+        return false;
+    }
+    name.len() >= 2
+        && bytes.all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'.')
+        })
+}
+
 /// Inspect an installed script or bundle before launch to detect Flipper One / RK3576
 /// hardware dependencies that do not exist on this board (even for future Store apps or
 /// manually copied scripts). Bypassed when `FLIPCTL_ALLOW_UNSUPPORTED=1` is set.
 pub fn unsupported_hardware(entry: &AppEntry) -> Option<String> {
-    if std::env::var("FLIPCTL_ALLOW_UNSUPPORTED").as_deref() == Ok("1") {
+    if entry.fbdev.is_some() || std::env::var("FLIPCTL_ALLOW_UNSUPPORTED").as_deref() == Ok("1") {
         return None;
     }
     let file = entry
@@ -508,6 +590,8 @@ pub fn parse_manifest(
         runtime: py_string(src, "runtime").unwrap_or_default(),
         provides: py_string(src, "provides").unwrap_or_default(),
         comment: py_string(src, "comment").unwrap_or_default(),
+        fbdev: None,
+        deb_pkg: None,
         group: group.to_vec(),
         dir,
         bundle,
@@ -888,6 +972,22 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(native.tag(), "");
+        let m5 = AppEntry {
+            fbdev: Some(FbdevExec { prog: "/usr/bin/camera_app".into(), ..Default::default() }),
+            deb_pkg: Some(DebMeta {
+                name: "camera".into(),
+                installed_bytes: 512_000,
+                shipped: true,
+            }),
+            ..Default::default()
+        };
+        assert_eq!(m5.tag(), "m5");
+        assert!(m5.shipped());
+        assert_eq!(m5.footprint().file, 512_000);
+        assert!(valid_deb_name("2048"));
+        assert!(valid_deb_name("m5cardputerzero-ir-remote"));
+        assert!(!valid_deb_name("-bad"));
+        assert!(!valid_deb_name("bad name"));
     }
 
     /// A launcher is found by what it provides, and its absence is a sentence.

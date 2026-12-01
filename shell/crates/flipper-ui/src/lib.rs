@@ -19,6 +19,7 @@ pub mod kms;
 pub mod layout;
 pub mod leds;
 pub mod log;
+pub mod m5;
 pub mod net;
 pub mod netlink;
 pub mod nl80211;

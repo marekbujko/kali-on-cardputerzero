@@ -234,7 +234,7 @@ mod demo {
             .iter()
             .filter(|r| match r.act {
                 Act::Detail(Detail::Profile) => flipper_ui::profile_update::available(),
-                Act::Apps | Act::Store | Act::Manager | Act::HostApp(_) => can_host_apps(),
+                Act::Apps | Act::Manager | Act::HostApp(_) => can_host_apps(),
                 Act::FbApp { check_bin: Some(p), .. }
                     if Path::new("/usr/share/APPLaunch").exists() =>
                 {
@@ -288,7 +288,6 @@ mod demo {
         Sub(&'static Menu),
         Airplane,
         Apps,
-        Store,
         Manager,
         HostApp(&'static str),
         Reboot,
@@ -406,19 +405,6 @@ mod demo {
             Row { label: "Grove Pin Mode", icon: 0, frames: 1, stat: Stat::Rail(cz::Rail::GroveMode), act: Act::Rail(cz::Rail::GroveMode) },
             Row { label: "USB-C OTG Mux", icon: 0, frames: 1, stat: Stat::Rail(cz::Rail::UsbMux), act: Act::Rail(cz::Rail::UsbMux) },
             Row { label: "14P Cap UART", icon: 0, frames: 1, stat: Stat::CapUart, act: Act::CapUart },
-            Row { label: "IR Transceiver", icon: 0, frames: 1, stat: Stat::None, act: Act::HostApp("ir-arsenal") },
-            Row { label: "BT/USB HID Pad", icon: 0, frames: 1, stat: Stat::None, act: Act::HostApp("bt-hid-remote") },
-            Row { label: "M5 Launcher & Store", icon: 0, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch", args: &[], check_bin: Some("/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch") } },
-            Row { label: "Camera (IMX219)", icon: 0, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/bin/camera_app", args: &[], check_bin: Some("/usr/bin/camera_app") } },
-            Row { label: "Compass (BMM150)", icon: 0, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/share/APPLaunch/bin/M5CardputerZero-Compass", args: &[], check_bin: Some("/usr/share/APPLaunch/bin/M5CardputerZero-Compass") } },
-            Row { label: "IR Remote", icon: 0, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/share/APPLaunch/bin/M5CardputerZero-IR-Remote", args: &[], check_bin: Some("/usr/share/APPLaunch/bin/M5CardputerZero-IR-Remote") } },
-            Row { label: "IR Chat", icon: 0, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/share/APPLaunch/bin/M5CardputerZero-IR-Chat", args: &[], check_bin: Some("/usr/share/APPLaunch/bin/M5CardputerZero-IR-Chat") } },
-            Row { label: "LoRa SX1262", icon: 0, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/share/Cap-LoRa-1262/bin/Cap-LoRa-1262", args: &[], check_bin: Some("/usr/share/Cap-LoRa-1262/bin/Cap-LoRa-1262") } },
-            Row { label: "GPS (LoRa Cap)", icon: 0, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/bin/sudo", args: &["-n", "--", "/usr/share/APPLaunch/bin/M5CardputerZero-Cap-LoRa-1262-GPS"], check_bin: Some("/usr/share/APPLaunch/bin/M5CardputerZero-Cap-LoRa-1262-GPS") } },
-            Row { label: "NFC (CC1101)", icon: 0, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/bin/sudo", args: &["-n", "--", "/usr/share/APPLaunch/bin/M5CardputerZero-Cap-CC1101-NFC"], check_bin: Some("/usr/share/APPLaunch/bin/M5CardputerZero-Cap-CC1101-NFC") } },
-            Row { label: "SubG Chat", icon: 0, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/bin/sudo", args: &["-n", "--", "/usr/share/APPLaunch/bin/M5CardputerZero-Cap-CC1101-SubG-Chat"], check_bin: Some("/usr/share/APPLaunch/bin/M5CardputerZero-Cap-CC1101-SubG-Chat") } },
-            Row { label: "Recorder", icon: 0, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/share/APPLaunch/bin/M5CardputerZero-Recorder", args: &[], check_bin: Some("/usr/share/APPLaunch/bin/M5CardputerZero-Recorder") } },
-            Row { label: "M5 Files", icon: 0, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/share/APPLaunch/bin/M5CardputerZero-Files", args: &[], check_bin: Some("/usr/share/APPLaunch/bin/M5CardputerZero-Files") } },
         ],
     };
 
@@ -455,6 +441,7 @@ mod demo {
             Row { label: "UI Theme", icon: 0, frames: 1, stat: Stat::Theme, act: Act::Theme },
             Row { label: "App Scaling", icon: 0, frames: 1, stat: Stat::AppScale, act: Act::AppScale },
             Row { label: "Update Kali CZ", icon: 0, frames: 1, stat: Stat::None, act: Act::Detail(Detail::Profile) },
+            Row { label: "App Manager", icon: 0, frames: 1, stat: Stat::None, act: Act::Manager },
             Row { label: "System info", icon: 0, frames: 1, stat: Stat::None, act: Act::Detail(Detail::System) },
             Row { label: "Battery info", icon: 0, frames: 1, stat: Stat::None, act: Act::Detail(Detail::Battery) },
             Row { label: "Disk info", icon: 0, frames: 1, stat: Stat::None, act: Act::Detail(Detail::Disk) },
@@ -466,14 +453,13 @@ mod demo {
             Row { label: "Web KVM (:8899)", icon: 0, frames: 1, stat: Stat::WebKvm, act: Act::WebKvm },
             Row { label: "HDMI Desktop", icon: 0, frames: 1, stat: Stat::HdmiMode, act: Act::HdmiMode },
             Row { label: "USB OTG Gadget", icon: 0, frames: 1, stat: Stat::UsbGadget, act: Act::UsbGadget },
-            Row { label: "App Manager", icon: 0, frames: 1, stat: Stat::None, act: Act::Manager },
             Row { label: "Open M5 Launcher", icon: 0, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch", args: &[], check_bin: Some("/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch") } },
             Row { label: "Reboot", icon: 0, frames: 1, stat: Stat::None, act: Act::Reboot },
             Row { label: "Shutdown", icon: 0, frames: 1, stat: Stat::None, act: Act::Shutdown },
         ],
     };
 
-    /// Main menu combining Kali Linux (primary), CardputerZero HW, and Flipper One App Store.
+    /// Main menu combining Kali Linux (primary), CardputerZero HW, unified Apps, and Settings.
     #[rustfmt::skip]
     pub static MAIN: Menu = Menu {
         title: "",
@@ -482,7 +468,6 @@ mod demo {
             Row { label: "Cardputer HW", icon: 1, frames: 1, stat: Stat::None, act: Act::Sub(&HARDWARE) },
             Row { label: "Network", icon: 5, frames: 10, stat: Stat::None, act: Act::Sub(&NETWORK) },
             Row { label: "Apps", icon: 3, frames: 9, stat: Stat::None, act: Act::Apps },
-            Row { label: "Flipper Store", icon: 3, frames: 9, stat: Stat::None, act: Act::Store },
             Row { label: "M5 Launcher", icon: 3, frames: 9, stat: Stat::None, act: Act::FbApp { prog: "/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch", args: &[], check_bin: Some("/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch") } },
             Row { label: "Settings", icon: 7, frames: 10, stat: Stat::None, act: Act::Sub(&SETTINGS) },
         ],
@@ -2473,10 +2458,12 @@ impl PanelOut {
 /// `M5CardputerZero-*`, or `M5 APPLaunch`) with clean DRM master handover, live `:8899`
 /// RGB565 `/dev/fb_lcd` browser mirroring, and a 2.8s hold-`ESC` rescue shortcut.
 #[cfg(all(feature = "device", feature = "slint"))]
+#[allow(clippy::too_many_arguments)]
 fn run_fb_app(
     label: &str,
     prog: &str,
     args: &[&str],
+    work_dir: Option<&std::path::Path>,
     sink: &mut Option<PanelOut>,
     input: &mut Option<flipper_ui::evdev::EvdevSource>,
     uinput: &mut Option<flipper_ui::uinput::UinputInjector>,
@@ -2525,6 +2512,7 @@ fn run_fb_app(
         cmd.args(&args[..split_at]);
         cmd.arg("/usr/bin/env");
         cmd.arg("LV_LINUX_FBDEV_DEVICE=/dev/fb_lcd");
+        cmd.arg("APPLAUNCH_LINUX_FBDEV_DEVICE=/dev/fb_lcd");
         cmd.arg("CZ_FORCE_FB_LCD=1");
         if has_preload {
             cmd.arg(format!("LD_PRELOAD={preload_shim}"));
@@ -2537,11 +2525,14 @@ fn run_fb_app(
         }
     }
     cmd.env("LV_LINUX_FBDEV_DEVICE", "/dev/fb_lcd")
+        .env("APPLAUNCH_LINUX_FBDEV_DEVICE", "/dev/fb_lcd")
         .stdin(Stdio::null())
         .process_group(0);
     let needs_applaunch_cwd = prog.starts_with("/usr/share/APPLaunch")
         || args.iter().any(|a| a.starts_with("/usr/share/APPLaunch"));
-    if needs_applaunch_cwd && Path::new("/usr/share/APPLaunch").is_dir() {
+    if let Some(dir) = work_dir.filter(|p| p.is_dir()) {
+        cmd.current_dir(dir);
+    } else if needs_applaunch_cwd && Path::new("/usr/share/APPLaunch").is_dir() {
         cmd.current_dir("/usr/share/APPLaunch");
     } else if let Some(home) = std::env::var_os("HOME")
         .map(std::path::PathBuf::from)
@@ -2648,8 +2639,8 @@ fn run_fb_app(
     #[cfg(feature = "remote")]
     drop(fb_file);
     flipper_ui::app::stop_group(child.id());
-    if prog.ends_with("M5CardputerZero-APPLaunch") {
-        // Guard against in-launcher APPLaunch self-updates (`postinst` starts APPLaunch.service)
+    if prog.ends_with("M5CardputerZero-APPLaunch") || prog.ends_with("M5CardputerZero-AppStore") {
+        // Guard against in-launcher/in-store APPLaunch self-updates (`postinst` starts APPLaunch.service)
         let _ = Command::new("sudo")
             .args(["-n", "/usr/local/bin/cz-ui-mode", "sanitize"])
             .status();
@@ -3378,7 +3369,7 @@ fn manager_labels(apps: &[flipper_ui::AppEntry]) -> Vec<AppLabel> {
             label: app.name.clone(),
             tag: String::new(),
             status: app.tag().to_string(),
-            icon: None,
+            icon: app.icon_path(),
             folder: false,
         })
         .collect()
@@ -3454,15 +3445,16 @@ fn apply_manager(
     // not on. On Install there is nothing left to switch to, so the word changes
     // job: it moves to the last slot and becomes the action, the same one Ok does
     // on the selected row. Which list you are on is the trail's business, above.
+    let m5_store = if flipper_ui::m5::appstore_available() { "M5 Store" } else { "" };
     let buttons: Vec<String> = if install {
-        ["Close", "", "", "", "Install"]
+        ["Close", "", "", "Installed", "Install"]
     } else {
-        ["Close", "", "", "Install", "View"]
+        ["Close", "", m5_store, "Flipper", "View"]
     }
     .iter()
     .map(|s| s.to_string())
     .collect();
-    let tab = if install { "Install" } else { "View" };
+    let tab = if install { "Flipper" } else { "Installed" };
     apply_app_list(
         screen,
         &rows,
@@ -3479,6 +3471,13 @@ fn apply_manager(
 fn manager_location(app: &flipper_ui::AppEntry) -> String {
     if app.shipped() {
         return "Part of the image".into();
+    }
+    if let Some(deb) = &app.deb_pkg {
+        return if deb.name.is_empty() {
+            "M5 Store".into()
+        } else {
+            format!("M5 Store ({})", deb.name)
+        };
     }
     let mut at = String::from("Apps");
     for folder in &app.group {
@@ -3501,7 +3500,9 @@ fn manager_info_rows(app: &flipper_ui::AppEntry) -> Vec<flipper_ui::ui::DetailRo
         percent: 0,
         dim,
     };
-    let kind = if app.runtime.is_empty() {
+    let kind = if app.fbdev.is_some() {
+        "M5 App".to_string()
+    } else if app.runtime.is_empty() {
         "AppImage".to_string()
     } else {
         format!("{} script", app.runtime)
@@ -4264,6 +4265,7 @@ fn panel(
         rx: std::sync::mpsc::Receiver<Step>,
     }
     let mut installing: Option<Installing> = None;
+    let mut uninstalling: Option<(String, std::sync::mpsc::Receiver<std::io::Result<()>>)> = None;
     // A key whose release belongs to nobody: the one that opened the deck.
     //
     // The deck acts on releases, so the release of the very press that opened it
@@ -4469,50 +4471,6 @@ fn panel(
                 None => None,
             }
         };
-    }
-
-    // Set the app at this index going: check what it needs, on a thread, and put its
-    // card in the deck. Ok on its row and a desktop handing its bundle over both come
-    // through here, so the two cannot drift.
-    macro_rules! begin_app {
-        ($at:expr) => {{
-            let at: i32 = $at;
-            // The runtime an app is run through has to be there before anything else
-            // happens: checked here rather than at the launch, so the answer is a
-            // question on the panel and not a key that does nothing. Said the way the
-            // unported rows say it, since it is the same kind of answer.
-            let refused = apps.get(at as usize).and_then(|entry| {
-                flipper_ui::app::launcher_for(&apps, entry)
-                    .err()
-                    .or_else(|| flipper_ui::app::unsupported_hardware(entry))
-                    .map(|why| (entry.name.clone(), why))
-            });
-            if let Some((name, why)) = refused {
-                eprintln!("app            {name} {why}");
-                let mut lines = vec![name];
-                lines.extend(dialog_wrap(&why.split(' ').map(str::to_string).collect::<Vec<_>>()));
-                dialog = Some(Dialog { lines, left: "Back", right: "", act: DialogAct::None });
-            } else if let Some(entry) = apps.get(at as usize).cloned() {
-                let (tx, rx) = std::sync::mpsc::channel();
-                let for_check = entry.clone();
-                std::thread::Builder::new()
-                    .name("dep-check".into())
-                    .spawn(move || {
-                        let _ = tx.send(flipper_ui::app::missing(&for_check));
-                    })
-                    .ok();
-                let front = front_card(pending_front!(), open_screen(screen.get_screen(), &stack));
-                stash_front(&mut recents, front, &frame);
-                // In the stack from the moment it is started, not from the moment it
-                // succeeds: an app waiting on an install is something the user set
-                // going, and its card is how they get back to the question.
-                recents.open(&entry.name, flipper_ui::switcher::Kind::App);
-                deps = Some(Deps::Checking(at, rx));
-                deps_log.clear();
-                deps_offset = 0;
-            }
-            deps.is_some()
-        }};
     }
 
     // The Wi-Fi page: where the cursor is, what is polling for it, and whichever
@@ -4874,6 +4832,114 @@ fn panel(
             eprintln!("throughput    {:.1} fps sustained", frames as f32 / elapsed.as_secs_f32());
         }
     };
+
+    // Set the app at this index going: check what it needs, on a thread, and put its
+    // card in the deck. Ok on its row and a desktop handing its bundle over both come
+    // through here, so the two cannot drift.
+    macro_rules! begin_app {
+        ($at:expr) => {{
+            let at: i32 = $at;
+            let refused = apps.get(at as usize).and_then(|entry| {
+                flipper_ui::app::launcher_for(&apps, entry)
+                    .err()
+                    .or_else(|| flipper_ui::app::unsupported_hardware(entry))
+                    .map(|why| (entry.name.clone(), why))
+            });
+            let mut started_now = false;
+            if let Some((name, why)) = refused {
+                eprintln!("app            {name} {why}");
+                let mut lines = vec![name];
+                lines.extend(dialog_wrap(&why.split(' ').map(str::to_string).collect::<Vec<_>>()));
+                dialog = Some(Dialog { lines, left: "Back", right: "", act: DialogAct::None });
+            } else if let Some(entry) = apps.get(at as usize).cloned() {
+                if let Some(fb) = entry.fbdev.clone() {
+                    let is_gps = fb.prog.contains("Cap-LoRa-1262-GPS")
+                        || fb.args.iter().any(|a| a.contains("Cap-LoRa-1262-GPS"));
+                    if is_gps && !flipper_ui::leds::cz::cap_uart_live() {
+                        dialog = Some(Dialog {
+                            lines: vec![
+                                if flipper_ui::leds::cz::cap_uart_configured() {
+                                    "14P Cap UART awaits reboot".into()
+                                } else {
+                                    "14P Cap UART (/dev/ttyS0) is OFF".into()
+                                },
+                                "Enable 14P Cap UART & reboot?".into(),
+                            ],
+                            left: "Back",
+                            right: "Reboot",
+                            act: DialogAct::EnableCapUartAndReboot,
+                        });
+                    } else {
+                        let term_bin = "/usr/bin/cz-flipper-term";
+                        let use_term = fb.terminal && std::path::Path::new(term_bin).exists();
+                        let mut full_args: Vec<String> = Vec::new();
+                        let run_prog = if use_term {
+                            full_args.push(fb.prog.clone());
+                            full_args.extend(fb.args.iter().cloned());
+                            term_bin
+                        } else {
+                            full_args.extend(fb.args.iter().cloned());
+                            fb.prog.as_str()
+                        };
+                        let arg_refs: Vec<&str> = full_args.iter().map(String::as_str).collect();
+                        let res = run_fb_app(
+                            &entry.name,
+                            run_prog,
+                            &arg_refs,
+                            fb.work_dir.as_deref(),
+                            &mut sink,
+                            &mut input,
+                            &mut uinput,
+                            #[cfg(feature = "remote")]
+                            &mut web,
+                        );
+                        if let Err(why) = res {
+                            let words: Vec<String> =
+                                why.split(' ').map(str::to_string).collect();
+                            let mut lines = vec![entry.name.clone()];
+                            lines.extend(dialog_wrap(&words));
+                            dialog = Some(Dialog {
+                                lines,
+                                left: "Back",
+                                right: "",
+                                act: DialogAct::None,
+                            });
+                        } else {
+                            started_now = true;
+                        }
+                        was_app_panel = true;
+                        drop_pending = true;
+                        last_activity = Instant::now();
+                        lcd_asleep = false;
+                        let _ = flipper_ui::leds::cz::wake_backlight();
+                        apps_dirty = true;
+                        if matches!(screen.get_screen(), Screen::Manager | Screen::ManagerInfo) {
+                            mgr_dirty = true;
+                        }
+                        window.request_redraw();
+                    }
+                } else {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    let for_check = entry.clone();
+                    std::thread::Builder::new()
+                        .name("dep-check".into())
+                        .spawn(move || {
+                            let _ = tx.send(flipper_ui::app::missing(&for_check));
+                        })
+                        .ok();
+                    let front =
+                        front_card(pending_front!(), open_screen(screen.get_screen(), &stack));
+                    stash_front(&mut recents, front, &frame);
+                    recents.open(&entry.name, flipper_ui::switcher::Kind::App);
+                    deps = Some(Deps::Checking(at, rx));
+                    deps_log.clear();
+                    deps_offset = 0;
+                    started_now = true;
+                }
+            }
+            started_now
+        }};
+    }
 
     // An app asked for from outside the list, by a desktop handing its bundle over or
     // by a network that wants signing in: to the front if it is already on the panel,
@@ -6033,6 +6099,61 @@ fn panel(
                             Some(Dialog { lines, left: "Back", right: "", act: DialogAct::None })
                         }
                     };
+                }
+            }
+        }
+
+        if let Some((name, rx)) = &uninstalling {
+            use std::sync::mpsc::TryRecvError;
+            let ended = match rx.try_recv() {
+                Ok(res) => Some(res),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => {
+                    Some(Err(std::io::Error::other("uninstall stopped")))
+                }
+            };
+            if let Some(res) = ended {
+                let name = name.clone();
+                uninstalling = None;
+                match res {
+                    Ok(()) => {
+                        eprintln!("apps           {name} uninstalled");
+                        recents.close(&name);
+                        apps = flipper_ui::bundle::discover_all(&flipper_ui::bundle::roots());
+                        apps_dirty = true;
+                        if let Shop::Open(offers) = &shop {
+                            mgr_offers = offer_labels(offers, &flipper_ui::bundle::roots());
+                        }
+                        mgr_info = None;
+                        mgr_selected = mgr_selected.min((apps.len() as i32 - 1).max(0));
+                        mgr_scroll = 0;
+                        apply_manager(
+                            &screen,
+                            &apps,
+                            &mgr_offers,
+                            mgr_pickable,
+                            mgr_install,
+                            mgr_selected,
+                            mgr_scroll,
+                        );
+                        screen.set_screen(Screen::Manager);
+                        let lines = vec![name, "uninstalled".into()];
+                        notice = Some((
+                            lines.clone(),
+                            Instant::now() + Duration::from_millis(timing::NOTICE_MS as u64),
+                        ));
+                        dialog =
+                            Some(Dialog { lines, left: "Back", right: "", act: DialogAct::None });
+                    }
+                    Err(e) => {
+                        eprintln!("apps           {name} kept: {e}");
+                        let words: Vec<String> =
+                            e.to_string().split(' ').map(str::to_string).collect();
+                        let mut lines = vec![name];
+                        lines.extend(dialog_wrap(&words));
+                        dialog =
+                            Some(Dialog { lines, left: "Back", right: "", act: DialogAct::None });
+                    }
                 }
             }
         }
@@ -7520,18 +7641,17 @@ fn panel(
                     FlipperKey::Escape => {
                         press.soft(FlipperKey::Escape, 0, Instant::now() + flash);
                     }
-                    // A tab acts at once and flashes its own key: nothing is being
-                    // opened, so there is no flash to wait out. Only from View:
-                    // the Install tab has no button on this slot.
+                    // M5 Store on [6] (`Power`) from the Installed tab.
+                    FlipperKey::Power
+                        if !mgr_install && flipper_ui::m5::appstore_available() =>
+                    {
+                        press.soft(FlipperKey::Power, 2, Instant::now() + flash);
+                    }
+                    // Symmetric tab switch on [7] (`Edit`): Installed <-> Flipper.
                     FlipperKey::Edit if !mgr_install => {
                         mgr_install = true;
                         mgr_selected = 0;
                         mgr_scroll = 0;
-                        // Opening the tab is what asks the server, and opening it
-                        // again asks again: the catalogue is a file on a server and a
-                        // copy of it held from an earlier visit can name a download
-                        // that has since moved. A thread already running is left alone
-                        // rather than joined by a second one.
                         if !matches!(shop, Shop::Opening(_)) {
                             let (tx, rx) = std::sync::mpsc::channel();
                             std::thread::spawn(move || {
@@ -7541,6 +7661,12 @@ fn panel(
                             mgr_offers = offer_notice("Looking for apps");
                             mgr_pickable = false;
                         }
+                        press.only(3, Instant::now() + flash);
+                    }
+                    FlipperKey::Edit if mgr_install => {
+                        mgr_install = false;
+                        mgr_selected = 0;
+                        mgr_scroll = 0;
                         press.only(3, Instant::now() + flash);
                     }
                     // The last slot acts on the selected row, and the bar names what
@@ -8077,66 +8203,21 @@ fn panel(
                                     act: DialogAct::None,
                                 });
                             } else {
-                                match app.uninstall() {
-                                    Ok(()) => {
-                                        eprintln!("apps           {} uninstalled", app.name);
-                                        recents.close(&app.name);
-                                        apps = flipper_ui::bundle::discover_all(
-                                            &flipper_ui::bundle::roots(),
-                                        );
-                                        apps_dirty = true;
-                                        // The Install tab marks what is already here,
-                                        // so removing something makes its rows wrong:
-                                        // the app would still read as installed, with
-                                        // no way offered to get it back.
-                                        if let Shop::Open(offers) = &shop {
-                                            mgr_offers =
-                                                offer_labels(offers, &flipper_ui::bundle::roots());
-                                        }
-                                        mgr_info = None;
-                                        mgr_selected =
-                                            mgr_selected.min((apps.len() as i32 - 1).max(0));
-                                        mgr_scroll = 0;
-                                        apply_manager(
-                                            &screen,
-                                            &apps,
-                                            &mgr_offers,
-                                            mgr_pickable,
-                                            mgr_install,
-                                            mgr_selected,
-                                            mgr_scroll,
-                                        );
-                                        screen.set_screen(Screen::Manager);
-                                        // The list it returns to is one row shorter,
-                                        // which is evidence but not an answer: the
-                                        // dialog says which app went, then goes.
-                                        let lines = vec![app.name.clone(), "uninstalled".into()];
-                                        notice = Some((
-                                            lines.clone(),
-                                            Instant::now()
-                                                + Duration::from_millis(timing::NOTICE_MS as u64),
-                                        ));
-                                        dialog = Some(Dialog {
-                                            lines,
-                                            left: "Back",
-                                            right: "",
-                                            act: DialogAct::None,
-                                        });
-                                    }
-                                    Err(e) => {
-                                        eprintln!("apps           {} kept: {e}", app.name);
-                                        let words: Vec<String> =
-                                            e.to_string().split(' ').map(str::to_string).collect();
-                                        let mut lines = vec![app.name.clone()];
-                                        lines.extend(dialog_wrap(&words));
-                                        dialog = Some(Dialog {
-                                            lines,
-                                            left: "Back",
-                                            right: "",
-                                            act: DialogAct::None,
-                                        });
-                                    }
-                                }
+                                let name = app.name.clone();
+                                let (tx, rx) = std::sync::mpsc::channel();
+                                std::thread::Builder::new()
+                                    .name("app-uninstall".into())
+                                    .spawn(move || {
+                                        let _ = tx.send(app.uninstall());
+                                    })
+                                    .ok();
+                                uninstalling = Some((name.clone(), rx));
+                                dialog = Some(Dialog {
+                                    lines: vec![name, "removing...".into()],
+                                    left: "",
+                                    right: "",
+                                    act: DialogAct::None,
+                                });
                             }
                         }
                     }
@@ -8496,6 +8577,51 @@ fn panel(
                         screen.set_screen(Screen::ManagerInfo);
                         eprintln!("screen         app manager: {}", app.name);
                     }
+                } else if key == FlipperKey::Power
+                    && screen.get_screen() == Screen::Manager
+                    && !mgr_install
+                {
+                    let res = run_fb_app(
+                        "M5 Store",
+                        flipper_ui::m5::APPSTORE_BIN,
+                        &[],
+                        Some(std::path::Path::new(flipper_ui::m5::APPLAUNCH_ROOT)),
+                        &mut sink,
+                        &mut input,
+                        &mut uinput,
+                        #[cfg(feature = "remote")]
+                        &mut web,
+                    );
+                    if let Err(why) = res {
+                        let words: Vec<String> = why.split(' ').map(str::to_string).collect();
+                        let mut lines = vec!["M5 Store".into()];
+                        lines.extend(dialog_wrap(&words));
+                        dialog =
+                            Some(Dialog { lines, left: "Back", right: "", act: DialogAct::None });
+                    }
+                    apps = flipper_ui::bundle::discover_all(&flipper_ui::bundle::roots());
+                    apps_dirty = true;
+                    mgr_selected = mgr_selected.min((apps.len() as i32 - 1).max(0));
+                    let visible = flipper_ui::theme::count::LIST_VISIBLE_ROWS;
+                    mgr_scroll = mgr_scroll.clamp(
+                        (mgr_selected - visible + 1).max(0),
+                        mgr_selected.min((apps.len() as i32 - visible).max(0)),
+                    );
+                    apply_manager(
+                        &screen,
+                        &apps,
+                        &mgr_offers,
+                        mgr_pickable,
+                        mgr_install,
+                        mgr_selected,
+                        mgr_scroll,
+                    );
+                    was_app_panel = true;
+                    drop_pending = true;
+                    last_activity = Instant::now();
+                    lcd_asleep = false;
+                    let _ = flipper_ui::leds::cz::wake_backlight();
+                    window.request_redraw();
                 } else if key == FlipperKey::Escape && screen.get_screen() == Screen::Manager {
                     // Close, which is the one that takes the card with it. Back
                     // leaves the manager where it was, the way backing out of an app
@@ -8565,6 +8691,7 @@ fn panel(
                                 "Terminal",
                                 term_bin,
                                 &[],
+                                None,
                                 &mut sink,
                                 &mut input,
                                 &mut uinput,
@@ -8635,24 +8762,14 @@ fn panel(
                             demo::apply_menu(&screen, next, &net_now);
                             eprintln!("menu           {}", next.title);
                         }
-                        demo::Act::Manager | demo::Act::Store => {
-                            let open_store = matches!(row.act, demo::Act::Store);
+                        demo::Act::Manager => {
                             recents.open(MANAGER_TITLE, flipper_ui::switcher::Kind::Screen);
                             apps = flipper_ui::bundle::discover_all(&flipper_ui::bundle::roots());
                             apps_dirty = true;
-                            mgr_install = open_store;
+                            mgr_install = false;
                             mgr_selected = 0;
                             mgr_scroll = 0;
                             mgr_info = None;
-                            if open_store && !matches!(shop, Shop::Opening(_)) {
-                                let (tx, rx) = std::sync::mpsc::channel();
-                                std::thread::spawn(move || {
-                                    let _ = tx.send(flipper_ui::catalogue::fetch_index());
-                                });
-                                shop = Shop::Opening(rx);
-                                mgr_offers = offer_notice("Looking for apps");
-                                mgr_pickable = false;
-                            }
                             apply_manager(
                                 &screen,
                                 &apps,
@@ -8664,10 +8781,7 @@ fn panel(
                             );
                             screen.set_screen(Screen::Manager);
                             press.cancel();
-                            eprintln!(
-                                "screen         {}",
-                                if open_store { "flipper store" } else { "app manager" }
-                            );
+                            eprintln!("screen         app manager");
                         }
                         demo::Act::Apps => {
                             // Read the folder again: a bundle copied onto the
@@ -8794,6 +8908,7 @@ fn panel(
                                 row.label,
                                 prog,
                                 args,
+                                None,
                                 &mut sink,
                                 &mut input,
                                 &mut uinput,
@@ -9608,6 +9723,7 @@ fn panel(
         let busy_ui = wl_starting
             || switcher.as_ref().is_some_and(|s| s.animating())
             || installing.is_some()
+            || uninstalling.is_some()
             || deps.is_some()
             || wifi_op.is_some()
             || !matches!(shop, Shop::Closed | Shop::Open(_) | Shop::Shut)

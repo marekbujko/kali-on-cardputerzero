@@ -8,7 +8,7 @@ Rust and Slint UI workspace for **Kali Linux Cyberdeck Edition on M5Stack Cardpu
 | :--- | :--- |
 | `crates/flipper-ui/tokens.toml` | Single source of truth for colours, layout metrics, timings, and panel dimensions (`320×170` Kali Dark RGB565 + runtime themes). |
 | `crates/flipper-tokens/` | Build-time Rust and Slint theme code generator driven by `tokens.toml`. |
-| `crates/flipper-ui/` | Shared UI library: DRM/KMS sink, `TCA8418` + `/dev/uinput` input, `:8899` Web KVM, headless `sway` Wayland host, Wi-Fi/Bluetooth/USB/sysinfo backends, `.fap.sh` / AppImage discovery, and Flipper App Store client. |
+| `crates/flipper-ui/` | Shared UI library: DRM/KMS sink, `TCA8418` + `/dev/uinput` input, `:8899` Web KVM, headless `sway` Wayland host, Wi-Fi/Bluetooth/USB/sysinfo backends, `.fap.sh` / AppImage / M5 `.desktop` discovery, `14×14` icon cache, and Flipper App Store client. |
 | `crates/flipctl-app/` | Shared framework for hosted `320×170` Wayland apps (`app!`, `pages!`, `run`). |
 | `bin/flipctl/` | Primary `czctl` shell binary (`/usr/bin/czctl`). |
 | `bin/kali-usb-deck/` | Unified Wayland deck binary (`/usr/bin/kali-usb-deck`) powering all 9 built-in apps (`USB Arsenal`, `Wi-Fi Recon`, `Bluetooth & BLE`, `IR Arsenal`, `Net Matrix`, `LAN Recon`, `Packet Capture`, `System Monitor`, and `BT/USB HID Pad`). |

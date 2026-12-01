@@ -128,6 +128,13 @@ pub fn discover_all(roots: &[PathBuf]) -> Vec<AppEntry> {
             apps.push(app);
         }
     }
+    if roots.iter().any(|r| r == Path::new(SYSTEM) || r == Path::new(LEGACY_SYSTEM)) {
+        for m5_app in crate::m5::discover_system() {
+            if !apps.iter().any(|a| a.key == m5_app.key) {
+                apps.push(m5_app);
+            }
+        }
+    }
     apps.sort_by(|a, b| (&a.group, &a.name).cmp(&(&b.group, &b.name)));
     apps
 }

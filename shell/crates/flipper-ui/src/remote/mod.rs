@@ -772,6 +772,12 @@ fn apps_json() -> String {
         }
         let at = if app.shipped() {
             String::from("Part of the image")
+        } else if let Some(deb) = &app.deb_pkg {
+            if deb.name.is_empty() {
+                String::from("M5 Store")
+            } else {
+                format!("M5 Store ({})", deb.name)
+            }
         } else {
             let mut at = String::from("Apps");
             for folder in &app.group {

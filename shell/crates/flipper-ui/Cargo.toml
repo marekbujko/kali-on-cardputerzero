@@ -24,6 +24,7 @@ bundle = ["dep:backhand"]
 [dependencies]
 libc = "0.2"
 base64 = "0.22"
+png = "0.17"
 drm = { version = "0.14", optional = true }
 drm-ffi = { version = "0.9", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
@@ -53,6 +54,3 @@ optional = true
 [build-dependencies]
 flipper-tokens = { path = "../flipper-tokens" }
 slint-build = { version = "1.17", optional = true }
-
-[dev-dependencies]
-png = "0.17"
