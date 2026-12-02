@@ -432,6 +432,31 @@ pub mod cz {
         format!("< {} >", usb_gadget_mode().to_uppercase())
     }
 
+    /// True when a USB Ethernet gadget function (`ncm`/`ecm`/`rndis`, `10.55.0.1`) is active.
+    pub fn usb_gadget_has_net() -> bool {
+        matches!(usb_gadget_mode(), "net" | "combo" | "mtp")
+    }
+
+    /// Enable USB Ethernet gadget (`net`, or `combo` if HID was active) so `10.55.0.1` comes up.
+    pub fn enable_usb_gadget_net() -> bool {
+        let cur = usb_gadget_mode();
+        let mode: &'static str = if cur == "hid" { "combo" } else { "net" };
+        let tool = if Path::new("/usr/local/bin/cz-flipper-gadget").exists() {
+            "/usr/local/bin/cz-flipper-gadget"
+        } else if Path::new("/usr/local/bin/cz-usb-gadget").exists() {
+            "/usr/local/bin/cz-usb-gadget"
+        } else {
+            return false;
+        };
+        if let Ok(mut guard) = pending_gadget().lock() {
+            *guard = Some((mode, std::time::Instant::now() + std::time::Duration::from_millis(3000)));
+        }
+        thread::spawn(move || {
+            let _ = Command::new("sudo").arg("-n").arg(tool).arg(mode).status();
+        });
+        true
+    }
+
     pub fn step_usb_gadget(forward: bool) -> bool {
         let cur = usb_gadget_mode();
         let idx = GADGET_MODES.iter().position(|&m| m == cur).unwrap_or(0);

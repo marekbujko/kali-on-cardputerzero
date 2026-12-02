@@ -557,6 +557,36 @@ mod demo {
     }
 
     pub const SOFT_LABELS: [&str; 5] = ["Back", "", "", "", "Open"];
+
+    /// Context-aware softkey labels `[4..8]` for the currently highlighted menu row.
+    pub fn menu_buttons(menu: &'static Menu, selected: i32) -> [&'static str; 5] {
+        let right = rows(menu)
+            .get(selected.max(0) as usize)
+            .map(|r| match r.act {
+                Act::Airplane | Act::Rail(_) | Act::Stealth | Act::CapUart => "Toggle",
+                Act::DesktopAudioSink => "Switch",
+                Act::Audio => "Mute",
+                Act::Theme
+                | Act::AppScale
+                | Act::Backlight
+                | Act::LcdTimeout
+                | Act::UsbGadget
+                | Act::HdmiMode
+                | Act::DesktopVnc
+                | Act::DesktopWs
+                | Act::DesktopLayout
+                | Act::DesktopRes
+                | Act::WebKvm => "Cycle",
+                Act::DesktopLaunch(_) => "Launch",
+                Act::LockScreen => "Lock",
+                Act::Reboot => "Reboot",
+                Act::Shutdown => "Off",
+                Act::Nothing => "",
+                _ => "Open",
+            })
+            .unwrap_or("Open");
+        ["Back", "", "", "", right]
+    }
 }
 
 /// The five detail screens: their pollers and their row builders.
@@ -4914,6 +4944,7 @@ fn panel(
         ForceUpdate,
         RebootNow,
         EnableCapUartAndReboot,
+        EnableUsbGadget,
         EnterDesktopInput,
     }
     let mut dialog: Option<Dialog> = None;
@@ -4928,6 +4959,7 @@ fn panel(
     // it: the switcher's cards, or an app in front. Both hide the question
     // without answering it, and uncovering has to bring it back.
     let mut last_dialog: (bool, Option<(Vec<String>, &'static str, &'static str)>) = (false, None);
+    let mut last_menu_buttons: [&'static str; 5] = demo::SOFT_LABELS;
 
     // Which chevron of a selected toggle row is flashing, and until when.
     let mut arrow: Option<(i32, Instant)> = None;
@@ -7621,13 +7653,21 @@ fn panel(
             // Report which on-screen slot a soft key sits under, so the log
             // proves the labels line up with the hardware instead of us
             // assuming it.
+            let on_menu_now = screen.get_screen() == Screen::Menu;
+            let cur_menu_btns = if on_menu_now {
+                demo::menu_buttons(stack.last().unwrap().0, selected)
+            } else {
+                demo::SOFT_LABELS
+            };
+            let labels: &[&str; 5] =
+                if on_menu_now { &cur_menu_btns } else { &demo::IDLE_LABELS };
             let slot = FlipperKey::SOFT_ROW.iter().position(|k| *k == event.key);
             match slot {
-                Some(i) if demo::SOFT_LABELS[i].is_empty() => {
+                Some(i) if labels[i].is_empty() => {
                     eprintln!("key {} -> slot {i}, no label", event.key.name())
                 }
                 Some(i) => {
-                    eprintln!("key {} -> slot {i} \"{}\"", event.key.name(), demo::SOFT_LABELS[i])
+                    eprintln!("key {} -> slot {i} \"{}\"", event.key.name(), labels[i])
                 }
                 None => eprintln!("key {}", event.key.name()),
             }
@@ -7639,9 +7679,6 @@ fn panel(
             );
 
             // A labelled soft key must do something, or the label is a lie.
-            let on_menu_now = screen.get_screen() == Screen::Menu;
-            let labels: &[&str; 5] =
-                if on_menu_now { &demo::SOFT_LABELS } else { &demo::IDLE_LABELS };
             let labelled_soft = slot.is_some_and(|i| !labels[i].is_empty());
 
             // Tab belongs to the system, not to whatever is in front. It is
@@ -8539,7 +8576,27 @@ fn panel(
                         demo::Act::Audio => flipper_ui::audio::step_volume(right),
                         demo::Act::UsbGadget => flipper_ui::leds::cz::step_usb_gadget(right),
                         demo::Act::HdmiMode => flipper_ui::leds::cz::step_hdmi_mode(right),
-                        demo::Act::DesktopVnc => flipper_ui::desktop::step_vnc(right),
+                        demo::Act::DesktopVnc => {
+                            if let Some(next) = flipper_ui::desktop::step_vnc(right) {
+                                last_vnc_shown = next;
+                                link_scroll = apply_idle(&screen, &idle, link_scroll);
+                                if next == "usb" && !flipper_ui::leds::cz::usb_gadget_has_net() {
+                                    dialog = Some(Dialog {
+                                        lines: vec![
+                                            "USB VNC needs USB Gadget.".into(),
+                                            "Turn on USB Gadget (10.55.0.1)?".into(),
+                                            "Set left USB switch to SLAVE.".into(),
+                                        ],
+                                        left: "Not now",
+                                        right: "Turn On",
+                                        act: DialogAct::EnableUsbGadget,
+                                    });
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        }
                         demo::Act::DesktopWs => flipper_ui::desktop::step_workspace(right),
                         demo::Act::DesktopLayout => flipper_ui::desktop::step_layout(right),
                         demo::Act::DesktopAudioSink => flipper_ui::desktop::toggle_audio_sink(),
@@ -8583,7 +8640,27 @@ fn panel(
                         demo::Act::Audio => flipper_ui::audio::toggle_mute(),
                         demo::Act::UsbGadget => flipper_ui::leds::cz::step_usb_gadget(true),
                         demo::Act::HdmiMode => flipper_ui::leds::cz::step_hdmi_mode(true),
-                        demo::Act::DesktopVnc => flipper_ui::desktop::step_vnc(true),
+                        demo::Act::DesktopVnc => {
+                            if let Some(next) = flipper_ui::desktop::step_vnc(true) {
+                                last_vnc_shown = next;
+                                link_scroll = apply_idle(&screen, &idle, link_scroll);
+                                if next == "usb" && !flipper_ui::leds::cz::usb_gadget_has_net() {
+                                    dialog = Some(Dialog {
+                                        lines: vec![
+                                            "USB VNC needs USB Gadget.".into(),
+                                            "Turn on USB Gadget (10.55.0.1)?".into(),
+                                            "Set left USB switch to SLAVE.".into(),
+                                        ],
+                                        left: "Not now",
+                                        right: "Turn On",
+                                        act: DialogAct::EnableUsbGadget,
+                                    });
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        }
                         demo::Act::DesktopWs => flipper_ui::desktop::step_workspace(true),
                         demo::Act::DesktopLayout => flipper_ui::desktop::step_layout(true),
                         demo::Act::DesktopAudioSink => flipper_ui::desktop::toggle_audio_sink(),
@@ -8599,6 +8676,11 @@ fn panel(
                         _ => false,
                     };
                     if moved {
+                        arrow = Some((
+                            2,
+                            Instant::now()
+                                + Duration::from_millis(timing::CHEVRON_FLASH_MS as u64),
+                        ));
                         demo::apply_menu(&screen, stack.last().unwrap().0, &net_now);
                     }
                 }
@@ -8717,6 +8799,12 @@ fn panel(
                         let _ = flipper_ui::leds::cz::set_cap_uart(true);
                         eprintln!("action         enabled Cap UART & rebooting for GPS");
                         flipper_ui::system::reboot();
+                    } else if slot == Some(4) && d.act == DialogAct::EnableUsbGadget {
+                        let _ = flipper_ui::leds::cz::enable_usb_gadget_net();
+                        if screen.get_screen() == Screen::Menu {
+                            demo::apply_menu(&screen, stack.last().unwrap().0, &net_now);
+                        }
+                        window.request_redraw();
                     } else if slot == Some(4) && d.act == DialogAct::EnterDesktopInput {
                         let prev_screen = screen.get_screen();
                         let res = run_desktop_input(
@@ -10184,7 +10272,10 @@ fn panel(
                 let app_busy = wl_front.is_some();
                 #[cfg(not(feature = "wayland"))]
                 let app_busy = false;
+                let on_desktop_menu = screen.get_screen() == Screen::Menu
+                    && stack.last().is_some_and(|(m, _, _)| m.title == "Kali Desktop");
                 if rising
+                    && !on_desktop_menu
                     && dialog.is_none()
                     && !app_busy
                     && matches!(screen.get_screen(), Screen::Idle | Screen::Menu)
@@ -10249,6 +10340,13 @@ fn panel(
             selected.min((demo::rows(stack.last().unwrap().0).len() as i32 - visible).max(0)),
         );
 
+        if screen.get_screen() == Screen::Menu {
+            let want_btns = demo::menu_buttons(stack.last().unwrap().0, selected);
+            if want_btns != last_menu_buttons {
+                last_menu_buttons = want_btns;
+                screen.set_menu_buttons(demo::labels(&want_btns));
+            }
+        }
         screen.set_selected(selected);
         screen.set_scroll(scroll);
         // A dialog's press flash belongs to its own button, so the row underneath

@@ -724,9 +724,9 @@ pub fn vnc_status() -> String {
     }
 }
 
-pub fn step_vnc(forward: bool) -> bool {
+pub fn step_vnc(forward: bool) -> Option<&'static str> {
     if !Path::new("/usr/local/bin/cz-desktop-ctl").exists() {
-        return false;
+        return None;
     }
     let cur = vnc_mode();
     let idx = VNC_MODES.iter().position(|&m| m == cur).unwrap_or(0);
@@ -739,7 +739,7 @@ pub fn step_vnc(forward: bool) -> bool {
     thread::spawn(move || {
         let _ = Command::new("/usr/local/bin/cz-desktop-ctl").args(["vnc", next]).status();
     });
-    true
+    Some(next)
 }
 
 pub fn launch_desktop_action(subcmd: &'static str) -> bool {
