@@ -4,8 +4,8 @@
 # Fresh images already have all Sway desktop packages pre-installed (writes stamp in <10ms).
 # Devices upgrading from older LXDE images via `cz-ota` get core offline `.deb`s (`seatd`,
 # `swaybg`, `grim`, `wl-clipboard`, `earlyoom`) during `postinstall.sh` and automatically
-# complete `foot`, `fuzzel`, `wayvnc`, `xwayland`, `netsurf-gtk`, and `mousepad` here as
-# soon as network connectivity is available.
+# complete `foot`, `fuzzel`, `wayvnc`, `xwayland`, and `netsurf-gtk` here (with automatic
+# systemd retry on lock contention or transient Wi-Fi drops).
 
 set -euo pipefail
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -26,7 +26,6 @@ WANT_PKGS=(
     grim
     wl-clipboard
     netsurf-gtk
-    mousepad
     earlyoom
 )
 
@@ -66,18 +65,29 @@ if (( ${#MISSING[@]} == 0 )); then
 fi
 
 exec 9>"$LOCK_FILE"
-flock -n 9 || exit 0
+flock -w 30 9 || exit 1
 trap 'rm -f "$STATUS_FILE"' EXIT
 printf "installing\n" > "$STATUS_FILE"
 
 # 1. Install any bundled zero-churn offline `.deb`s if not yet installed
 if [[ -d "$OFFLINE_DEBS_DIR" ]] && compgen -G "$OFFLINE_DEBS_DIR/*.deb" >/dev/null; then
-    DEBIAN_FRONTEND=noninteractive dpkg -i --force-confold "$OFFLINE_DEBS_DIR/"*.deb >/dev/null 2>&1 || true
+    need_debs=()
+    for ddeb in "$OFFLINE_DEBS_DIR/"*.deb; do
+        [[ -f "$ddeb" ]] || continue
+        p="$(dpkg-deb -f "$ddeb" Package 2>/dev/null || true)"
+        if [[ -n "$p" ]] && ! pkg_installed "$p"; then
+            need_debs+=("$ddeb")
+        fi
+    done
+    if (( ${#need_debs[@]} > 0 )); then
+        echo "[cz-desktop-deps] Installing bundled offline core packages: ${need_debs[*]}"
+        DEBIAN_FRONTEND=noninteractive dpkg -i --force-confold "${need_debs[@]}" || true
+    fi
 fi
 
 collect_missing
 if (( ${#MISSING[@]} > 0 )); then
-    # Wait up to 20s for a default IPv4/IPv6 route if booted right into network bring-up
+    echo "[cz-desktop-deps] Missing packages to fetch via APT: ${MISSING[*]}"
     for _w in {1..20}; do
         if ip route show default 2>/dev/null | grep -q '^default' || \
            ip -6 route show default 2>/dev/null | grep -q '^default'; then
@@ -86,31 +96,43 @@ if (( ${#MISSING[@]} > 0 )); then
         sleep 1
     done
 
-    if ip route show default 2>/dev/null | grep -q '^default' || \
-       ip -6 route show default 2>/dev/null | grep -q '^default'; then
-        DEBIAN_FRONTEND=noninteractive apt-get \
-            -o Acquire::http::Timeout=15 \
-            -o Acquire::https::Timeout=15 \
-            -o Acquire::Retries=2 \
-            update -qq >/dev/null 2>&1 || true
-        DEBIAN_FRONTEND=noninteractive apt-get \
-            -o Dpkg::Options::="--force-confdef" \
-            -o Dpkg::Options::="--force-confold" \
-            install -y --no-install-recommends "${MISSING[@]}" >/dev/null 2>&1 || true
+    if ! ip route show default 2>/dev/null | grep -q '^default' && \
+       ! ip -6 route show default 2>/dev/null | grep -q '^default'; then
+        echo "[cz-desktop-deps] No default network route yet; will retry." >&2
+        exit 1
     fi
+
+    DEBIAN_FRONTEND=noninteractive apt-get \
+        -o DPkg::Lock::Timeout=120 \
+        -o Acquire::http::Timeout=20 \
+        -o Acquire::https::Timeout=20 \
+        -o Acquire::Retries=3 \
+        update -q
+
+    DEBIAN_FRONTEND=noninteractive apt-get \
+        -o DPkg::Lock::Timeout=120 \
+        -o Acquire::http::Timeout=30 \
+        -o Acquire::https::Timeout=30 \
+        -o Acquire::Retries=3 \
+        -o Dpkg::Options::="--force-confdef" \
+        -o Dpkg::Options::="--force-confold" \
+        install -y --no-install-recommends "${MISSING[@]}"
 fi
 
 finalize_services
 collect_missing
-if (( ${#MISSING[@]} == 0 )); then
-    touch "$STAMP_FILE"
-    [[ -x /usr/local/bin/cz-hdmi-hotplug ]] && /usr/local/bin/cz-hdmi-hotplug sync >/dev/null 2>&1 || true
-    vnc_m="$(tr -d '[:space:]' < /home/kali/.config/czctl/desktop_vnc_mode 2>/dev/null || echo off)"
-    if [[ "$vnc_m" == "usb" || "$vnc_m" == "lan" ]]; then
-        systemctl restart cz-desktop-vnc.service >/dev/null 2>&1 || true
-    fi
-    # If sway started earlier without Xwayland, hot-reload full config now that Xwayland is present
-    if [[ -S /run/user/1000/cz-desktop-sway.sock && -x /usr/bin/Xwayland ]]; then
-        runuser -u kali -- /usr/bin/swaymsg -s /run/user/1000/cz-desktop-sway.sock reload >/dev/null 2>&1 || true
-    fi
+if (( ${#MISSING[@]} > 0 )); then
+    echo "[cz-desktop-deps] Still missing packages (${MISSING[*]}); scheduling retry." >&2
+    exit 1
+fi
+
+touch "$STAMP_FILE"
+echo "[cz-desktop-deps] All Sway desktop packages installed successfully."
+[[ -x /usr/local/bin/cz-hdmi-hotplug ]] && /usr/local/bin/cz-hdmi-hotplug sync >/dev/null 2>&1 || true
+vnc_m="$(tr -d '[:space:]' < /home/kali/.config/czctl/desktop_vnc_mode 2>/dev/null || echo off)"
+if [[ "$vnc_m" == "usb" || "$vnc_m" == "lan" ]]; then
+    systemctl restart cz-desktop-vnc.service >/dev/null 2>&1 || true
+fi
+if [[ -S /run/user/1000/cz-desktop-sway.sock && -x /usr/bin/Xwayland ]]; then
+    runuser -u kali -- /usr/bin/swaymsg -s /run/user/1000/cz-desktop-sway.sock reload >/dev/null 2>&1 || true
 fi
