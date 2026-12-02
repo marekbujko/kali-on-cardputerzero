@@ -230,7 +230,24 @@ bind_udc() {
         echo "ERROR: No USB Device Controller (/sys/class/udc) found. Check dtoverlay=dwc2." >&2
         exit 1
     fi
-    [[ -w "$USB_MUX_LED" ]] && echo 1 > "$USB_MUX_LED" || true
+
+    # Keep dwc2 root hub & internal GL852G hub out of L2 autosuspend while gadget mode is enabled
+    # so flipping the left-side physical HOST/SLAVE switch never hits dwc2's L2 role-switch abort.
+    for pm_ctl in /sys/bus/usb/devices/usb1/power/control /sys/bus/usb/devices/1-1/power/control; do
+        [[ -w "$pm_ctl" ]] && echo on > "$pm_ctl" 2>/dev/null || true
+    done
+
+    # Recover automatically if the physical HOST/SLAVE switch was flipped while dwc2 was asleep.
+    if [[ "$(cat "/sys/class/udc/$udc/state" 2>/dev/null || true)" == "not attached" ]] && \
+       [[ ! -d /sys/bus/usb/devices/1-1 ]] && \
+       dmesg 2>/dev/null | tail -n 40 | grep -q "Do port resume before switching to device mode"; then
+        echo "$udc" > /sys/bus/platform/drivers/dwc2/unbind 2>/dev/null || true
+        sleep 0.3
+        echo "$udc" > /sys/bus/platform/drivers/dwc2/bind 2>/dev/null || true
+        sleep 0.6
+        udc="$(get_udc)"
+    fi
+
     echo "$udc" > "$GADGET_DIR/UDC"
     [[ -e /dev/hidg0 ]] && chmod 666 /dev/hidg0 2>/dev/null || true
 }
@@ -263,6 +280,10 @@ bring_up_usb_net() {
             --dhcp-range="${USB_IP_HOST},${USB_IP_HOST},255.255.255.0,1h" \
             --dhcp-option=3 --dhcp-option=6 \
             --pid-file="$DHCP_PIDFILE" 2>/dev/null || true
+    fi
+    # If USB VNC was turned on before usb0 existed, rebind wayvnc onto 10.55.0.1:5900 now
+    if [[ "$(tr -d '[:space:]' < /home/kali/.config/czctl/desktop_vnc_mode 2>/dev/null || true)" == "usb" ]]; then
+        systemctl restart cz-desktop-vnc.service 2>/dev/null || true
     fi
     echo "$iface up at ${USB_IP_CIDR} (SSH: kali@10.55.0.1 | Web UI: http://10.55.0.1:8899/)"
 }
@@ -387,8 +408,8 @@ case "$cmd" in
     off)
         require_root "$@"
         teardown_gadget
-        [[ -w "$USB_MUX_LED" ]] && echo 0 > "$USB_MUX_LED" || true
-        echo "USB gadget disabled; mux returned to Host mode."
+        [[ -w /sys/bus/usb/devices/1-1/power/control ]] && echo auto > /sys/bus/usb/devices/1-1/power/control 2>/dev/null || true
+        echo "USB gadget disabled; returned to Host mode."
         ;;
     *)
         echo "Usage: $0 {status|net|router-lan|hid|combo|mtp|iso <file>|loot <file>|create-loot [mb]|off}" >&2
