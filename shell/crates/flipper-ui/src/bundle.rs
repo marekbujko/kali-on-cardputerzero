@@ -99,35 +99,43 @@ pub fn discover(root: &Path) -> Vec<AppEntry> {
 /// runtime bundles, and a runtime the image ships has to be able to name a script
 /// the user wrote.
 pub fn discover_all(roots: &[PathBuf]) -> Vec<AppEntry> {
-    let mut found: std::collections::BTreeMap<String, (PathBuf, Vec<String>)> =
+    let mut bundles_by_key: std::collections::BTreeMap<String, (usize, PathBuf, Vec<String>)> =
         std::collections::BTreeMap::new();
-    for root in roots {
+    let mut non_bundles: Vec<(usize, PathBuf, String, Vec<String>)> = Vec::new();
+
+    for (root_idx, root) in roots.iter().enumerate() {
         let mut here = Vec::new();
         walk(root, root, &[], &mut here);
         for (path, key, group) in here {
-            found.insert(key, (path, group));
-        }
-    }
-    let files: Vec<(PathBuf, String, Vec<String>)> =
-        found.into_iter().map(|(key, (path, group))| (path, key, group)).collect();
-
-    let mut apps = Vec::new();
-    for (path, key, group) in &files {
-        if is_bundle(path) {
-            if let Ok(app) = read_keyed(path, key, group) {
-                apps.push(app);
+            if is_bundle(&path) {
+                bundles_by_key.insert(key, (root_idx, path, group));
+            } else {
+                non_bundles.push((root_idx, path, key, group));
             }
         }
     }
-    let markers = script::markers(&apps);
-    for (path, key, group) in &files {
-        if is_bundle(path) {
+
+    let mut apps_by_key: std::collections::BTreeMap<String, (usize, AppEntry)> =
+        std::collections::BTreeMap::new();
+    for (key, (root_idx, path, group)) in &bundles_by_key {
+        if let Ok(app) = read_keyed(path, key, group) {
+            apps_by_key.insert(key.clone(), (*root_idx, app));
+        }
+    }
+
+    let bundle_list: Vec<AppEntry> = apps_by_key.values().map(|(_, a)| a.clone()).collect();
+    let markers = script::markers(&bundle_list);
+    for (root_idx, path, key, group) in &non_bundles {
+        let dominated = apps_by_key.get(key).is_some_and(|(have_idx, _)| *have_idx > *root_idx);
+        if dominated {
             continue;
         }
         if let Ok(app) = script::read(path, key, group, &markers) {
-            apps.push(app);
+            apps_by_key.insert(key.clone(), (*root_idx, app));
         }
     }
+
+    let mut apps: Vec<AppEntry> = apps_by_key.into_values().map(|(_, a)| a).collect();
     if roots.iter().any(|r| r == Path::new(SYSTEM) || r == Path::new(LEGACY_SYSTEM)) {
         for m5_app in crate::m5::discover_system() {
             if !apps.iter().any(|a| a.key == m5_app.key) {
@@ -144,7 +152,9 @@ fn walk(dir: &Path, root: &Path, group: &[String], out: &mut Vec<(PathBuf, Strin
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    for entry in entries.flatten() {
+    let mut entries: Vec<_> = entries.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
         let Ok(kind) = entry.file_type() else { continue };
         let path = entry.path();
         let Some(name) = path.file_name().map(|n| n.to_string_lossy().to_string()) else {
