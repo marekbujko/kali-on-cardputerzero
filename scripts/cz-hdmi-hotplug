@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
-# cz-hdmi-hotplug — On-demand HDMI desktop manager for M5Stack CardputerZero
+# cz-hdmi-hotplug — On-demand Kali Sway Wayland desktop manager for CardputerZero
 #
 # Modes (/etc/default/cz-hdmi-desktop):
-#   auto   — Start LightDM/LXDE automatically when HDMI is connected; stop after
-#            unplug debounce (default 5s) to free ~75-90 MiB RAM on handheld use
-#   always — Keep LightDM/LXDE enabled regardless of HDMI cable state
-#   off    — Keep LightDM/LXDE stopped even when HDMI is connected (VT consoles only)
+#   auto   — Start `cz-desktop.service` (sway) automatically when HDMI is connected;
+#            stop after unplug debounce (default 5s) unless headless VNC is active
+#   always — Keep `cz-desktop.service` running even when HDMI is unplugged (1280x720 headless)
+#   off    — Keep `cz-desktop.service` stopped unless headless VNC is explicitly enabled
 
 set -euo pipefail
 export PATH="${PATH:+$PATH:}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 CONF_FILE="${CZ_HDMI_CONF:-/etc/default/cz-hdmi-desktop}"
+VNC_MODE_FILE="${CZ_VNC_CONF:-/home/kali/.config/czctl/desktop_vnc_mode}"
 LOCK_FILE="${CZ_HDMI_LOCK:-/run/cz-hdmi-hotplug.lock}"
 SYSFS_DRM_GLOB="${CZ_HDMI_DRM_GLOB:-/sys/class/drm/card*-HDMI-A-*/status}"
+DESKTOP_UNIT="cz-desktop.service"
 
 HDMI_DESKTOP_MODE="auto"
 HDMI_UNPLUG_DELAY="5"
@@ -31,6 +33,14 @@ load_conf() {
     if ! [[ "${HDMI_UNPLUG_DELAY:-5}" =~ ^[0-9]+$ ]]; then
         HDMI_UNPLUG_DELAY="5"
     fi
+}
+
+vnc_wanted() {
+    local m="off"
+    if [[ -r "$VNC_MODE_FILE" ]]; then
+        m="$(tr -d '[:space:]' < "$VNC_MODE_FILE" 2>/dev/null || echo "off")"
+    fi
+    [[ "$m" == "usb" || "$m" == "lan" ]]
 }
 
 hdmi_connected() {
@@ -59,6 +69,9 @@ hdmi_connectors_summary() {
 
 desktop_wanted() {
     load_conf
+    if vnc_wanted; then
+        return 0
+    fi
     case "$HDMI_DESKTOP_MODE" in
         always) return 0 ;;
         off)    return 1 ;;
@@ -81,20 +94,49 @@ map_hdmi_consoles() {
     done
 }
 
-clear_user_x11_env() {
+clear_user_desktop_env() {
+    rm -f /run/user/1000/cz-desktop-sway.sock /run/user/1000/cz-desktop-env 2>/dev/null || true
     if [[ -d /run/user/1000 ]]; then
         runuser -u kali -- env XDG_RUNTIME_DIR=/run/user/1000 \
             systemctl --user unset-environment \
-            DISPLAY XAUTHORITY DESKTOP_SESSION XDG_CURRENT_DESKTOP XDG_SESSION_TYPE \
+            WAYLAND_DISPLAY SWAYSOCK DISPLAY XAUTHORITY DESKTOP_SESSION XDG_CURRENT_DESKTOP XDG_SESSION_TYPE \
             2>/dev/null || true
     fi
 }
 
 desktop_rss_mib() {
-    ps -eo rss=,comm= 2>/dev/null | awk '
-        $2 ~ /^(lightdm|Xorg|lxsession|lxpanel|pcmanfm|openbox|lxpolkit)$/ { sum += $1 }
-        END { printf "%.1f", sum / 1024.0 }
-    '
+    # Sum true Proportional Set Size (`Pss:`) for desktop sway + bar + wallpaper (+ optional VNC/Xwayland)
+    python3 - <<'PY'
+import glob
+total_kb = 0
+targets = {"swaybg", "swaybar", "cz-desktop-bar", "fuzzel", "wayvnc", "Xwayland"}
+for status_path in glob.glob("/proc/[0-9]*/status"):
+    pid = status_path.split("/")[2]
+    try:
+        cmdline = open(f"/proc/{pid}/cmdline", "rb").read().decode("utf-8", "ignore")
+        comm = open(f"/proc/{pid}/comm", "r", encoding="utf-8", errors="ignore").read().strip()
+        is_desktop_sway = (comm == "sway" and "sway-config" in cmdline)
+        is_bar_py = (comm == "python3" and "cz-desktop-bar" in cmdline)
+        if not (is_desktop_sway or is_bar_py or comm in targets):
+            continue
+        kb = 0
+        try:
+            for line in open(f"/proc/{pid}/smaps_rollup", "r", encoding="utf-8", errors="ignore"):
+                if line.startswith("Pss:"):
+                    kb = int(line.split()[1])
+                    break
+        except OSError:
+            pass
+        if kb == 0:
+            for line in open(status_path, "r", encoding="utf-8", errors="ignore"):
+                if line.startswith("VmRSS:"):
+                    kb = int(line.split()[1])
+                    break
+        total_kb += kb
+    except OSError:
+        pass
+print(f"{total_kb / 1024.0:.1f}")
+PY
 }
 
 require_root() {
@@ -123,15 +165,27 @@ do_sync() {
 
     map_hdmi_consoles
 
+    # Ensure legacy LightDM is stopped if present on upgraded systems
+    if systemctl is-active --quiet lightdm.service 2>/dev/null; then
+        systemctl stop lightdm.service 2>/dev/null || true
+    fi
+
     local iter=0 want active
     while (( iter < 4 )); do
         iter=$((iter + 1))
         if desktop_wanted; then want=1; else want=0; fi
-        if systemctl is-active --quiet lightdm.service; then active=1; else active=0; fi
+        if systemctl is-active --quiet "$DESKTOP_UNIT"; then active=1; else active=0; fi
 
         if (( want == 1 && active == 0 )); then
-            systemctl reset-failed lightdm.service 2>/dev/null || true
-            systemctl start lightdm.service || true
+            systemctl reset-failed "$DESKTOP_UNIT" 2>/dev/null || true
+            systemctl start "$DESKTOP_UNIT" || true
+        elif (( want == 1 && active == 1 )) && hdmi_connected; then
+            # If sway started headless for VNC while unplugged and HDMI was just hotplugged,
+            # switch sway onto the physical HDMI-A-1 DRM output cleanly.
+            if [[ -S /run/user/1000/cz-desktop-sway.sock ]] && \
+               runuser -u kali -- /usr/bin/swaymsg -s /run/user/1000/cz-desktop-sway.sock -t get_outputs -r 2>/dev/null | grep -q '"HEADLESS-'; then
+                systemctl restart "$DESKTOP_UNIT" || true
+            fi
         elif (( want == 0 && active == 1 )); then
             if [[ "$HDMI_DESKTOP_MODE" == "auto" ]] && (( HDMI_UNPLUG_DELAY > 0 )); then
                 sleep "$HDMI_UNPLUG_DELAY"
@@ -139,12 +193,13 @@ do_sync() {
                     continue
                 fi
             fi
-            systemctl stop lightdm.service || true
-            clear_user_x11_env
+            systemctl stop cz-desktop-vnc.service 2>/dev/null || true
+            systemctl stop "$DESKTOP_UNIT" || true
+            clear_user_desktop_env
         fi
 
         if desktop_wanted; then want=1; else want=0; fi
-        if systemctl is-active --quiet lightdm.service; then active=1; else active=0; fi
+        if systemctl is-active --quiet "$DESKTOP_UNIT"; then active=1; else active=0; fi
         if (( want == active )); then
             break
         fi
@@ -153,14 +208,16 @@ do_sync() {
 
 do_status() {
     load_conf
-    local conn ldm rss
+    local conn svc vnc rss
     conn="$(hdmi_connectors_summary)"
-    ldm="$(systemctl is-active lightdm.service 2>/dev/null || true)"
-    [[ -n "$ldm" ]] || ldm="inactive"
+    svc="$(systemctl is-active "$DESKTOP_UNIT" 2>/dev/null || true)"
+    [[ -n "$svc" ]] || svc="inactive"
+    vnc="$(systemctl is-active cz-desktop-vnc.service 2>/dev/null || true)"
+    [[ -n "$vnc" ]] || vnc="inactive"
     rss="$(desktop_rss_mib)"
     printf "HDMI Connectors : %s\n" "$conn"
     printf "Desktop Policy  : %s (unplug debounce: %ss)\n" "$HDMI_DESKTOP_MODE" "$HDMI_UNPLUG_DELAY"
-    printf "LightDM Service : %s (desktop RSS: %s MiB)\n" "$ldm" "$rss"
+    printf "Sway Desktop    : %s (VNC: %s, desktop RSS: %s MiB)\n" "$svc" "$vnc" "$rss"
 }
 
 cmd="${1:-status}"

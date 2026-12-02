@@ -1,0 +1,311 @@
+#!/usr/bin/env bash
+# cz-desktop-ctl — Unified helper for Kali Sway Wayland Desktop, Audio Sink & VNC
+set -euo pipefail
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games"
+
+XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/1000}"
+SOCK_LINK="$XDG_RUNTIME_DIR/cz-desktop-sway.sock"
+ENV_FILE="$XDG_RUNTIME_DIR/cz-desktop-env"
+AUDIO_STATE_FILE="$XDG_RUNTIME_DIR/cz-desktop-audio"
+CFG_DIR="/home/kali/.config/czctl"
+VNC_MODE_FILE="$CFG_DIR/desktop_vnc_mode"
+
+load_desktop_env() {
+    export HOME="/home/kali"
+    export USER="kali"
+    export XDG_RUNTIME_DIR="/run/user/1000"
+    if [[ -r "$ENV_FILE" ]]; then
+        # shellcheck disable=SC1090
+        source "$ENV_FILE"
+    fi
+    if [[ -S "$SOCK_LINK" ]]; then
+        export SWAYSOCK="$SOCK_LINK"
+    fi
+    export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}"
+    export GDK_BACKEND="wayland,x11"
+    export QT_QPA_PLATFORM="wayland;xcb"
+}
+
+run_as_kali() {
+    if [[ "$(id -u)" -eq 1000 ]]; then
+        "$@"
+    else
+        runuser -u kali -- "$@"
+    fi
+}
+
+sway_exec() {
+    local _w
+    for _w in {1..15}; do
+        [[ -S "$SOCK_LINK" && -r "$ENV_FILE" ]] && break
+        sleep 0.2
+    done
+    load_desktop_env
+    if [[ ! -S "$SOCK_LINK" ]]; then
+        return 1
+    fi
+    run_as_kali env \
+        HOME="/home/kali" \
+        XDG_RUNTIME_DIR="/run/user/1000" \
+        WAYLAND_DISPLAY="$WAYLAND_DISPLAY" \
+        SWAYSOCK="$SOCK_LINK" \
+        /usr/bin/swaymsg -s "$SOCK_LINK" "$@" >/dev/null
+}
+
+vnc_mode() {
+    local m="off"
+    if [[ -r "$VNC_MODE_FILE" ]]; then
+        m="$(tr -d '[:space:]' < "$VNC_MODE_FILE" 2>/dev/null || echo "off")"
+    fi
+    case "$m" in
+        usb|lan) printf "%s" "$m" ;;
+        *) printf "off" ;;
+    esac
+}
+
+set_vnc_mode() {
+    local m="$1"
+    install -d -m 0755 -o 1000 -g 1000 "$CFG_DIR"
+    printf "%s\n" "$m" > "$VNC_MODE_FILE"
+    chown 1000:1000 "$VNC_MODE_FILE" 2>/dev/null || true
+
+    if [[ "$(id -u)" -eq 0 ]]; then
+        /usr/local/bin/cz-hdmi-hotplug sync || true
+        if [[ "$m" == "off" ]]; then
+            systemctl stop cz-desktop-vnc.service 2>/dev/null || true
+        else
+            systemctl restart cz-desktop-vnc.service 2>/dev/null || true
+        fi
+    else
+        sudo -n /usr/local/bin/cz-hdmi-hotplug sync || true
+        if [[ "$m" == "off" ]]; then
+            sudo -n systemctl stop cz-desktop-vnc.service 2>/dev/null || true
+        else
+            sudo -n systemctl restart cz-desktop-vnc.service 2>/dev/null || true
+        fi
+    fi
+}
+
+find_sink_ids() {
+    # Output format: "<es_id>|<hdmi_id>|<default_name>" (pure POSIX awk — no python3 fork)
+    run_as_kali env XDG_RUNTIME_DIR=/run/user/1000 wpctl status 2>/dev/null | awk '
+        /Sinks:/ { in_sinks = 1; next }
+        in_sinks && /(Sources:|Filters:|Streams:|Video)/ { exit }
+        in_sinks && /[0-9]+\./ {
+            line = $0
+            star = (index(line, "*") > 0)
+            sub(/^[^0-9]*/, "", line)
+            dot = index(line, ".")
+            if (dot > 1) {
+                sid = substr(line, 1, dot - 1)
+                rest = tolower(substr(line, dot + 1))
+                sub(/\[vol:.*/, "", rest)
+                is_hdmi = (index(rest, "hdmi") > 0)
+                if (is_hdmi && hdmi_id == "") hdmi_id = sid
+                else if (!is_hdmi && es_id == "") es_id = sid
+                if (star) def_kind = is_hdmi ? "hdmi" : "speaker"
+            }
+        }
+        END {
+            if (def_kind == "") def_kind = "speaker"
+            printf "%s|%s|%s\n", es_id, hdmi_id, def_kind
+        }
+    '
+}
+
+write_audio_state() {
+    local kind="${1:-speaker}"
+    printf "%s\n" "$kind" > "$AUDIO_STATE_FILE" 2>/dev/null || true
+    chmod 0644 "$AUDIO_STATE_FILE" 2>/dev/null || true
+}
+
+cmd="${1:-status}"
+shift || true
+
+case "$cmd" in
+    on-ready)
+        if [[ -n "${SWAYSOCK:-}" && -S "${SWAYSOCK:-}" ]]; then
+            ln -sfn "$SWAYSOCK" "$SOCK_LINK"
+        fi
+        {
+            printf 'export SWAYSOCK=%q\n' "${SWAYSOCK:-$SOCK_LINK}"
+            printf 'export WAYLAND_DISPLAY=%q\n' "${WAYLAND_DISPLAY:-wayland-1}"
+            printf 'export DISPLAY=%q\n' "${DISPLAY:-:0}"
+        } > "$ENV_FILE"
+        systemctl --user import-environment WAYLAND_DISPLAY SWAYSOCK DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE 2>/dev/null || true
+        IFS='|' read -r _es _hdmi _cur <<<"$(find_sink_ids)"
+        write_audio_state "${_cur:-speaker}"
+        if [[ "$(vnc_mode)" != "off" ]]; then
+            sudo -n systemctl start cz-desktop-vnc.service 2>/dev/null || true
+        fi
+        ;;
+
+    launch-term)
+        if command -v foot >/dev/null 2>&1; then
+            sway_exec exec "/usr/bin/foot -c /etc/czctl/desktop/foot.ini" || \
+                exec /usr/bin/foot -c /etc/czctl/desktop/foot.ini
+        else
+            sway_exec exec "/usr/bin/qterminal" || exec /usr/bin/qterminal
+        fi
+        ;;
+
+    launch-menu)
+        if pgrep -u kali -x fuzzel >/dev/null 2>&1; then
+            pkill -u kali -x fuzzel || true
+        elif command -v fuzzel >/dev/null 2>&1; then
+            sway_exec exec "/usr/bin/fuzzel --config=/etc/czctl/desktop/fuzzel.ini" || \
+                exec /usr/bin/fuzzel --config=/etc/czctl/desktop/fuzzel.ini
+        fi
+        ;;
+
+    launch-browser)
+        start_url="file:///usr/share/czctl/assets/startpage.html"
+        [[ -f /usr/share/czctl/assets/startpage.html ]] || start_url="http://127.0.0.1:8899"
+        if command -v netsurf-gtk >/dev/null 2>&1; then
+            sway_exec exec "/usr/bin/netsurf-gtk $start_url" || exec /usr/bin/netsurf-gtk "$start_url"
+        elif command -v x-www-browser >/dev/null 2>&1; then
+            sway_exec exec "x-www-browser $start_url" || exec x-www-browser "$start_url"
+        fi
+        ;;
+
+    launch-editor)
+        if command -v mousepad >/dev/null 2>&1; then
+            sway_exec exec "/usr/bin/mousepad" || exec /usr/bin/mousepad
+        fi
+        ;;
+
+    launch-tutorial)
+        sway_exec exec "/usr/local/bin/cz-tiling-tutorial" || exec /usr/local/bin/cz-tiling-tutorial
+        ;;
+
+    screenshot)
+        load_desktop_env
+        install -d -m 0755 -o 1000 -g 1000 /home/kali/Pictures
+        out="/home/kali/Pictures/screenshot-$(date +%Y%m%d-%H%M%S).png"
+        run_as_kali env XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY="$WAYLAND_DISPLAY" \
+            /usr/bin/grim "$out"
+        printf "%s\n" "$out"
+        ;;
+
+    audio-status)
+        IFS='|' read -r _es _hdmi cur <<<"$(find_sink_ids)"
+        write_audio_state "${cur:-speaker}"
+        printf "%s\n" "${cur:-speaker}"
+        ;;
+
+    audio-toggle|audio-speaker|audio-hdmi)
+        IFS='|' read -r es_id hdmi_id cur <<<"$(find_sink_ids)"
+        target=""
+        case "$cmd" in
+            audio-speaker) target="$es_id" ;;
+            audio-hdmi)    target="${hdmi_id:-$es_id}" ;;
+            audio-toggle)
+                if [[ "$cur" == "hdmi" ]]; then
+                    target="$es_id"
+                else
+                    target="${hdmi_id:-$es_id}"
+                fi
+                ;;
+        esac
+        if [[ -n "$target" ]]; then
+            run_as_kali env XDG_RUNTIME_DIR=/run/user/1000 wpctl set-default "$target" 2>/dev/null || true
+        fi
+        IFS='|' read -r _es _hdmi after <<<"$(find_sink_ids)"
+        write_audio_state "${after:-speaker}"
+        printf "%s\n" "${after:-speaker}"
+        ;;
+
+    vnc)
+        sub="${1:-status}"
+        case "$sub" in
+            status) printf "%s\n" "$(vnc_mode)" ;;
+            off|usb|lan)
+                set_vnc_mode "$sub"
+                printf "%s\n" "$(vnc_mode)"
+                ;;
+            step)
+                cur="$(vnc_mode)"
+                case "$cur" in
+                    off) next="usb" ;;
+                    usb) next="lan" ;;
+                    *)   next="off" ;;
+                esac
+                set_vnc_mode "$next"
+                printf "%s\n" "$next"
+                ;;
+            *)
+                echo "Usage: cz-desktop-ctl vnc {status|off|usb|lan|step}" >&2
+                exit 2
+                ;;
+        esac
+        ;;
+
+    run-vnc)
+        # Wait up to 8s for sway Wayland socket to come up
+        for _i in {1..40}; do
+            [[ -r "$ENV_FILE" && -S "$SOCK_LINK" ]] && break
+            sleep 0.2
+        done
+        load_desktop_env
+        mode="$(vnc_mode)"
+        if [[ "$mode" == "off" ]]; then
+            exit 0
+        fi
+
+        # Auto-provision ~/.config/czctl/wayvnc (TLS + RSA-AES + Apple DH + VNC DES auth)
+        # Default credentials: username `kali`, password `kali` (editable in config)
+        wv_dir="$CFG_DIR/wayvnc"
+        install -d -m 0700 "$wv_dir"
+        if [[ ! -s "$wv_dir/tls_key.pem" || ! -s "$wv_dir/tls_cert.pem" ]]; then
+            openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+                -days 3650 -nodes -subj "/CN=kali-cardputerzero" \
+                -keyout "$wv_dir/tls_key.pem" -out "$wv_dir/tls_cert.pem" >/dev/null 2>&1
+            chmod 0600 "$wv_dir/tls_key.pem" "$wv_dir/tls_cert.pem"
+        fi
+        if [[ ! -s "$wv_dir/rsa_key.pem" ]]; then
+            openssl genrsa -traditional -out "$wv_dir/rsa_key.pem" 2048 >/dev/null 2>&1 || \
+                openssl genrsa -out "$wv_dir/rsa_key.pem" 2048 >/dev/null 2>&1
+            chmod 0600 "$wv_dir/rsa_key.pem"
+        fi
+        if [[ ! -s "$wv_dir/config" ]]; then
+            cat > "$wv_dir/config" <<'VNCEOF'
+use_relative_paths=true
+enable_auth=true
+username=kali
+password=kali
+relax_encryption=true
+allow_broken_crypto=true
+private_key_file=tls_key.pem
+certificate_file=tls_cert.pem
+rsa_private_key_file=rsa_key.pem
+VNCEOF
+            chmod 0600 "$wv_dir/config"
+        fi
+
+        bind_addr="10.55.0.1"
+        if [[ "$mode" == "lan" ]]; then
+            bind_addr="0.0.0.0"
+        elif ! ip -4 addr show 2>/dev/null | grep -q '10\.55\.0\.1'; then
+            bind_addr="127.0.0.1"
+        fi
+        rm -f "$XDG_RUNTIME_DIR/wayvncctl"
+        exec /usr/bin/wayvnc -C "$wv_dir/config" --render-cursor "$bind_addr" 5900
+        ;;
+
+    sway)
+        sway_exec "$@"
+        ;;
+
+    status)
+        active="inactive"
+        [[ -S "$SOCK_LINK" ]] && active="active"
+        printf "Desktop Sway : %s\n" "$active"
+        printf "VNC Mode     : %s\n" "$(vnc_mode)"
+        printf "Audio Sink   : %s\n" "$(/usr/local/bin/cz-desktop-ctl audio-status)"
+        ;;
+
+    *)
+        echo "Usage: cz-desktop-ctl {status|on-ready|launch-term|launch-menu|launch-browser|launch-tutorial|screenshot|audio-status|audio-toggle|vnc|sway}" >&2
+        exit 2
+        ;;
+esac

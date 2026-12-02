@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# cz-desktop-session — Launch Kali Cyberdeck Sway Wayland session on CardputerZero
+#
+# - Strictly binds DRM output to `vc4` HDMI (`platform-soc:gpu-card`), never touching
+#   the internal 320x170 SPI ST7789v3 panel (`/dev/dri/cardputer-zero-internal`).
+# - Uses `WLR_RENDERER=pixman` to avoid V3D GL/CMA allocations on 512MB LPDDR2 RAM.
+# - Automatically adds `headless` backend (`HEADLESS-1` @ 1280x720) when started
+#   without a physical HDMI cable (`always` mode or headless VNC mode).
+
+set -euo pipefail
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games"
+
+export HOME="${HOME:-/home/kali}"
+export USER="${USER:-kali}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/1000}"
+export XDG_CURRENT_DESKTOP=sway
+export XDG_SESSION_TYPE=wayland
+export WLR_RENDERER=pixman
+export WLR_NO_HARDWARE_CURSORS=1
+
+# Prefer lightweight `seatd` backend when active so sway never depends on active VT switching
+if [[ -S /run/seatd.sock ]]; then
+    export LIBSEAT_BACKEND=seatd
+fi
+
+# Resolve `vc4` HDMI DRM card to `/dev/dri/cardN` (`readlink -f`) because wlroots splits
+# `WLR_DRM_DEVICES` on `:`, and `platform-soc:gpu-card` contains a literal colon!
+vc4_card=""
+if [[ -e /dev/dri/by-path/platform-soc:gpu-card ]]; then
+    vc4_card="$(readlink -f /dev/dri/by-path/platform-soc:gpu-card 2>/dev/null || true)"
+fi
+if [[ -z "$vc4_card" || ! -e "$vc4_card" ]]; then
+    vc4_card=""
+    for status_file in /sys/class/drm/card*-HDMI-A-*/status; do
+        [[ -e "$status_file" ]] || continue
+        card_dir="$(basename "$(dirname "$status_file")")"
+        card_name="${card_dir%%-*}"
+        if [[ -e "/dev/dri/$card_name" ]]; then
+            vc4_card="/dev/dri/$card_name"
+            break
+        fi
+    done
+fi
+if [[ -n "$vc4_card" ]]; then
+    export WLR_DRM_DEVICES="$vc4_card"
+fi
+
+hdmi_connected=0
+for s in /sys/class/drm/card*-HDMI-A-*/status; do
+    [[ -r "$s" ]] || continue
+    if [[ "$(cat "$s" 2>/dev/null || true)" == "connected" ]]; then
+        hdmi_connected=1
+        break
+    fi
+done
+
+if (( hdmi_connected == 1 )); then
+    export WLR_BACKENDS="drm,libinput"
+else
+    unset WLR_DRM_DEVICES
+    export WLR_BACKENDS="headless,libinput"
+fi
+
+# Ensure wallpaper exists before sway paints output background
+if [[ ! -f /usr/share/czctl/assets/kali-sway-wallpaper.png ]] && [[ -x /usr/local/bin/gen-kali-wallpaper.py ]]; then
+    /usr/local/bin/gen-kali-wallpaper.py >/dev/null 2>&1 || true
+fi
+
+rm -f "$XDG_RUNTIME_DIR/cz-desktop-sway.sock" "$XDG_RUNTIME_DIR/cz-desktop-env"
+unset WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY SWAYSOCK
+
+exec /usr/bin/sway -c /etc/czctl/desktop/sway-config

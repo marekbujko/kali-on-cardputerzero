@@ -1,0 +1,170 @@
+# ==============================================================================
+# Kali Linux Cyberdeck Edition — Sway Wayland Desktop Config (CardputerZero)
+# ==============================================================================
+# Designed for BOTH:
+#   - Built-in 46-key CardputerZero thumbpad (via `Opt` = Alt / Mod1)
+#   - External USB / Bluetooth keyboards & mice (via `Super` = Mod4 or `Alt`)
+# Note: `Alt+b`, `Alt+f`, and `Alt+d` are intentionally left unbound so readline
+# and `zsh` word-jump / word-delete shortcuts work normally inside terminals.
+
+font pango:DejaVu Sans Mono 10
+
+# Crisp 2px borders so beginners can always see which tiled window has focus
+default_border pixel 2
+default_floating_border normal 2
+titlebar_padding 6 3
+gaps inner 4
+gaps outer 2
+smart_borders on
+
+# Kali Dark Cyberdeck Palette
+# class                 border  backgr. text    indicator child_border
+client.focused          #367bf0 #16233a #f2f5fa #4ea1ff   #367bf0
+client.focused_inactive #253248 #111722 #9aa5b8 #253248   #253248
+client.unfocused        #192130 #0c1018 #6b778c #192130   #192130
+client.urgent           #e04b5a #33141b #ffffff #e04b5a   #e04b5a
+
+# Wallpaper & virtual headless fallback geometry (used when VNC/always runs without HDMI)
+output * bg /usr/share/czctl/assets/kali-sway-wallpaper.png fill #0b0e14
+output HEADLESS-1 mode 1280x720@30Hz
+
+# Input routing:
+# - Ignore 1.9" handheld-only devices (`flipctl-remote-kbd` is for :8899 -> fb_lcd apps)
+# - Accept `czctl-desktop-hid` (Cardputer Keyboard + Trackpad mode) & USB/BT peripherals
+input "*flipctl-remote-kbd*" events disabled
+input "*tca8418*" events disabled
+input "*gpio_ir*" events disabled
+input "type:pointer" accel_profile adaptive
+
+# Enable lazy Xwayland (0 MiB RAM until an X11-only GUI tool is launched)
+xwayland enable
+
+floating_modifier Mod1 normal
+
+# ─── Core Launchers & Beginner Guide ──────────────────────────────────────────
+bindsym Mod1+Return exec /usr/local/bin/cz-desktop-ctl launch-term
+bindsym Mod4+Return exec /usr/local/bin/cz-desktop-ctl launch-term
+
+bindsym Mod1+space exec /usr/local/bin/cz-desktop-ctl launch-menu
+bindsym Mod4+space exec /usr/local/bin/cz-desktop-ctl launch-menu
+bindsym Mod4+d     exec /usr/local/bin/cz-desktop-ctl launch-menu
+
+bindsym Help             exec /usr/local/bin/cz-tiling-tutorial
+bindsym Mod1+slash       exec /usr/local/bin/cz-tiling-tutorial
+bindsym Mod1+Shift+slash exec /usr/local/bin/cz-tiling-tutorial
+bindsym F1               exec /usr/local/bin/cz-tiling-tutorial
+bindsym Mod4+F1          exec /usr/local/bin/cz-tiling-tutorial
+
+bindsym Mod1+w exec /usr/local/bin/cz-desktop-ctl launch-browser
+bindsym Mod4+w exec /usr/local/bin/cz-desktop-ctl launch-browser
+
+# Close focused window
+bindsym Mod1+Shift+q kill
+bindsym Mod4+q       kill
+bindsym Mod4+Shift+q kill
+
+# Screenshot to ~/Pictures
+bindsym Print  exec /usr/local/bin/cz-desktop-ctl screenshot
+bindsym Mod1+p exec /usr/local/bin/cz-desktop-ctl screenshot
+
+# ─── Focus & Window Movement ──────────────────────────────────────────────────
+bindsym Mod1+Left  focus left
+bindsym Mod1+Down  focus down
+bindsym Mod1+Up    focus up
+bindsym Mod1+Right focus right
+bindsym Mod4+Left  focus left
+bindsym Mod4+Down  focus down
+bindsym Mod4+Up    focus up
+bindsym Mod4+Right focus right
+
+bindsym Mod1+Tab       focus next
+bindsym Mod1+Shift+Tab focus prev
+bindsym Mod4+Tab       focus next
+
+bindsym Mod1+Shift+Left  move left
+bindsym Mod1+Shift+Down  move down
+bindsym Mod1+Shift+Up    move up
+bindsym Mod1+Shift+Right move right
+bindsym Mod4+Shift+Left  move left
+bindsym Mod4+Shift+Down  move down
+bindsym Mod4+Shift+Up    move up
+bindsym Mod4+Shift+Right move right
+
+# ─── Tiling Layouts (Beginner-Friendly) ───────────────────────────────────────
+# Opt+V: Split next window side-by-side  |  Opt+S: Flip split direction
+# Opt+T: Tabbed mode (like browser tabs) |  Opt+E: Back to normal split tiles
+bindsym Mod1+v splith
+bindsym Mod4+v splith
+bindsym Mod1+s layout toggle split
+bindsym Mod4+s layout toggle split
+bindsym Mod1+t layout tabbed
+bindsym Mod4+t layout tabbed
+bindsym Mod1+e layout splith
+bindsym Mod4+e layout splith
+
+bindsym Mod1+Shift+f fullscreen toggle
+bindsym Mod4+f       fullscreen toggle
+bindsym F11          fullscreen toggle
+
+bindsym Mod1+Shift+space floating toggle
+bindsym Mod4+Shift+space floating toggle
+
+# Resize focused tile quickly with Ctrl+Opt+Arrows or Mod4+Ctrl+Arrows
+bindsym Mod1+Ctrl+Left  resize shrink width 40px
+bindsym Mod1+Ctrl+Right resize grow width 40px
+bindsym Mod1+Ctrl+Up    resize shrink height 40px
+bindsym Mod1+Ctrl+Down  resize grow height 40px
+bindsym Mod4+Ctrl+Left  resize shrink width 40px
+bindsym Mod4+Ctrl+Right resize grow width 40px
+bindsym Mod4+Ctrl+Up    resize shrink height 40px
+bindsym Mod4+Ctrl+Down  resize grow height 40px
+
+# ─── Workspaces 1..5 ──────────────────────────────────────────────────────────
+bindsym Mod1+1 workspace number 1
+bindsym Mod1+2 workspace number 2
+bindsym Mod1+3 workspace number 3
+bindsym Mod1+4 workspace number 4
+bindsym Mod1+5 workspace number 5
+bindsym Mod4+1 workspace number 1
+bindsym Mod4+2 workspace number 2
+bindsym Mod4+3 workspace number 3
+bindsym Mod4+4 workspace number 4
+bindsym Mod4+5 workspace number 5
+
+bindsym Mod1+Shift+1 move container to workspace number 1
+bindsym Mod1+Shift+2 move container to workspace number 2
+bindsym Mod1+Shift+3 move container to workspace number 3
+bindsym Mod1+Shift+4 move container to workspace number 4
+bindsym Mod1+Shift+5 move container to workspace number 5
+bindsym Mod4+Shift+1 move container to workspace number 1
+bindsym Mod4+Shift+2 move container to workspace number 2
+bindsym Mod4+Shift+3 move container to workspace number 3
+bindsym Mod4+Shift+4 move container to workspace number 4
+bindsym Mod4+Shift+5 move container to workspace number 5
+
+# ─── Audio & Reload ───────────────────────────────────────────────────────────
+bindsym XF86AudioRaiseVolume exec wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+
+bindsym XF86AudioLowerVolume exec wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-
+bindsym XF86AudioMute        exec wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
+bindsym Mod1+Shift+r         reload
+
+# ─── Kali Cyberdeck Top Bar (Clickable + Live Telemetry) ─────────────────────
+bar {
+    position top
+    height 26
+    font pango:DejaVu Sans Mono 9.5
+    status_command /usr/local/bin/cz-desktop-bar
+    colors {
+        background         #0b0f17
+        statusline         #dce3ee
+        separator          #263347
+        focused_workspace  #367bf0 #1c3561 #ffffff
+        active_workspace   #253248 #151d2b #dce3ee
+        inactive_workspace #141b26 #0e131d #7e8b9f
+        urgent_workspace   #e04b5a #3b151e #ffffff
+    }
+}
+
+# Publish stable socket paths for `czctl` 1.9" Quick Panel & auto-launch first-run guide
+exec_always /usr/local/bin/cz-desktop-ctl on-ready
+exec /usr/local/bin/cz-tiling-tutorial --autostart

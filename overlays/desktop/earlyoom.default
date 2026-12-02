@@ -1,0 +1,5 @@
+# CardputerZero 512MB LPDDR2 OOM guardrail:
+# - Triggers when available RAM <= 5% AND free ZRAM swap <= 10%
+# - Protects core system, SSH, network, seatd, handheld `czctl`, and Sway compositor
+# - Stops runaway desktop browsers / heavy child processes before kernel I/O thrash
+EARLYOOM_ARGS="-r 0 -m 5 -s 10 --avoid ^(systemd|sshd|czctl|flipctl|NetworkManager|wpa_supplicant|seatd|sway)$ --prefer ^(netsurf-gtk|chromium.*|firefox.*|Xwayland)$"

@@ -1,0 +1,35 @@
+[Unit]
+Description=Kali Cyberdeck Wayland Desktop (sway) on CardputerZero
+After=systemd-udev-settle.service seatd.service NetworkManager.service
+Wants=seatd.service
+ConditionPathExists=/usr/bin/sway
+
+[Service]
+Type=simple
+User=kali
+Group=kali
+SupplementaryGroups=sudo input video render audio plugdev netdev bluetooth wireshark kismet
+Environment=HOME=/home/kali
+Environment=USER=kali
+Environment=LOGNAME=kali
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+Environment=XDG_CURRENT_DESKTOP=sway
+Environment=XDG_SESSION_TYPE=wayland
+Environment=GDK_BACKEND=wayland,x11
+Environment=QT_QPA_PLATFORM=wayland;xcb
+Environment=MOZ_ENABLE_WAYLAND=1
+Environment=GLYCIN_SANDBOX_MECHANISM=not-sandboxed
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games
+WorkingDirectory=/home/kali
+
+ExecCondition=/usr/local/bin/cz-hdmi-hotplug check
+ExecStartPre=/usr/bin/install -d -m 0700 -o kali -g kali /run/user/1000
+ExecStart=/usr/local/bin/cz-desktop-session
+ExecStopPost=-/bin/rm -f /run/user/1000/cz-desktop-sway.sock /run/user/1000/cz-desktop-env
+
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=8s
+
+[Install]
+WantedBy=graphical.target

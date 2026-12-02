@@ -32,7 +32,7 @@ ExecStart=/usr/bin/czctl --panel \
     --kms-device /dev/dri/cardputer-zero-internal \
     --assets /usr/share/czctl/assets/remote
 
-ExecStopPost=-/usr/bin/pkill -x sway
+ExecStopPost=-/usr/bin/pkill -f 'sway -c .*/sway\.conf$'
 Restart=on-failure
 RestartSec=2
 

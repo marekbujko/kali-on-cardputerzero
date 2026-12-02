@@ -1,0 +1,21 @@
+[Unit]
+Description=Kali Cyberdeck Wayland VNC Server (wayvnc :5900)
+After=cz-desktop.service
+Requires=cz-desktop.service
+PartOf=cz-desktop.service
+ConditionPathExists=/usr/bin/wayvnc
+
+[Service]
+Type=simple
+User=kali
+Group=kali
+Environment=HOME=/home/kali
+Environment=USER=kali
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+WorkingDirectory=/home/kali
+ExecStart=/usr/local/bin/cz-desktop-ctl run-vnc
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=multi-user.target
