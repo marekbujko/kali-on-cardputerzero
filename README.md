@@ -54,7 +54,7 @@ If your device is already running Stock CardputerZero OS, you can install **Kali
 
 ### Option B — Flash Prebuilt Image from a PC
 
-1. Download `kali-cardputerzero-arm64.img.xz` (~1.1 GiB) and `kali-cardputerzero-arm64.img.xz.sha256` from the latest GitHub Release (linked in the `release` badge above).
+1. Download `kali-cardputerzero-arm64.img.xz` (~1.0 GiB) and `kali-cardputerzero-arm64.img.xz.sha256` from the latest GitHub Release (linked in the `release` badge above).
 2. Write the image to a 16 GB+ microSD card:
    - **Raspberry Pi Imager / BalenaEtcher**: select *Use custom* and skip OS customization so `config.txt` and `cmdline.txt` are not overwritten.
    - **Linux / macOS CLI**:
@@ -250,6 +250,29 @@ cz-badusb --menu
 ### Kali Desktop over HDMI or VNC (`Menu -> Kali Desktop`)
 
 Plug in an HDMI monitor and the Kali tiling desktop starts automatically (and stops cleanly when unplugged so it uses zero RAM when idle). You can also use the full desktop without a monitor over VNC:
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/media/desktop-sway-tiling.png" alt="Kali Sway Tiling Desktop with foot terminal and Interactive Tiling Guide" /><br />
+      <sub><b>Sway Tiling Desktop + Tiling Guide</b>: <code>foot</code> terminal, live status bar, and interactive tutorial (~170 MiB RAM)</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/media/desktop-app-launcher.png" alt="Kali Cyberdeck Wallpaper and fuzzel App Launcher" /><br />
+      <sub><b><code>fuzzel</code> App Launcher (<code>Opt + Space</code>)</b>: searchable Kali app menu and desktop shortcut reference</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/media/screen-kali-desktop.png" width="380" alt="1.9-inch Kali Desktop Control Menu" /><br />
+      <sub><b><code>Kali Desktop</code> Menu</b>: control HDMI/VNC modes, workspaces, layouts, and audio from the 1.9" screen</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/media/screen-desktop-input.png" width="380" alt="1.9-inch Input Keyboard and Mouse Live HUD" /><br />
+      <sub><b><code>Input (Kbd + Mouse)</code> HUD</b>: drive the desktop from the built-in keyboard with live telemetry and shortcuts</sub>
+    </td>
+  </tr>
+</table>
 
 - **Use CardputerZero as Keyboard & Mouse**: open **`Menu -> Kali Desktop -> Input (Kbd + Mouse)`** to drive the desktop from the built-in keyboard while seeing workspace, window, CPU/RAM, and shortcut hints on the 1.9" screen. Press **`Ctrl + Opt`** anytime to toggle **Mouse** mode (**`F / Z / X / C`** or Arrows move the cursor, **`Enter` / `Backspace`** click, **`Tab`** locks drag, **`W / S`** scroll), and **hold `Esc`** to return to the 1.9" menu.
 - **Connect over VNC (`:5900`)**:
