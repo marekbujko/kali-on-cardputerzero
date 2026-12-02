@@ -479,6 +479,7 @@ log_visible_lines        = 9
 boot_visible_rows        = 7
 detail_visible_rows      = 9
 detail_visible_rows_bare = 10
+detail_visible_rows_full = 12
 msgbox_max_chars         = 34
 wifi_min_rows            = 2
 

@@ -6,6 +6,7 @@ pub mod battery;
 pub mod bundle;
 pub mod catalogue;
 pub mod claim;
+pub mod desktop;
 pub mod dropdown;
 #[cfg(feature = "device")]
 pub mod evdev;

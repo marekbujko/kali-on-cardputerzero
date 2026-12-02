@@ -60,6 +60,17 @@ pub enum TypedEvent {
     F8,
 }
 
+/// Raw physical key event used when forwarding CardputerZero's 46-key matrix into the
+/// Sway Wayland desktop (`czctl-desktop-hid`).
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub struct RawKeyEvent {
+    pub code: u16,
+    /// `0` = release, `1` = press, `2` = kernel autorepeat.
+    pub value: i32,
+    /// Non-zero when `code` came from `TCA8418`'s hardware `Sym` layer (`keymap1`).
+    pub sym_ascii: Option<u8>,
+}
+
 struct DevEntry {
     file: File,
     is_tca8418: bool,
@@ -69,6 +80,8 @@ pub struct EvdevSource {
     devices: Vec<DevEntry>,
     queue: VecDeque<KeyEvent>,
     typed: VecDeque<TypedEvent>,
+    raw_keys: VecDeque<RawKeyEvent>,
+    raw_mode: bool,
     sym_map: [u8; SYM_MAX],
     shift: bool,
     ctrl: bool,
@@ -113,6 +126,8 @@ impl EvdevSource {
             devices,
             queue: VecDeque::new(),
             typed: VecDeque::new(),
+            raw_keys: VecDeque::new(),
+            raw_mode: false,
             sym_map: load_tca8418_sym_map(Path::new(TCA8418_KEYMAP_PATH)),
             shift: false,
             ctrl: false,
@@ -164,6 +179,7 @@ impl EvdevSource {
                     || lower.contains("gpio_ir")
                     || lower.contains("touchpad")
                     || lower.contains("flipctl-remote")
+                    || lower.contains("czctl-desktop")
                 {
                     continue;
                 }
@@ -203,6 +219,29 @@ impl EvdevSource {
                     let value = i32::from_ne_bytes([chunk[20], chunk[21], chunk[22], chunk[23]]);
                     if kind != EV_KEY {
                         continue;
+                    }
+
+                    let sym_ascii = if is_tca8418 && usize::from(code) < SYM_MAX {
+                        let b = self.sym_map[usize::from(code)];
+                        (b != 0).then_some(b)
+                    } else {
+                        None
+                    };
+                    if self.raw_mode
+                        && matches!(value, 0..=2)
+                        && !matches!(
+                            code,
+                            KEY_BRIGHTNESSDOWN
+                                | KEY_BRIGHTNESSUP
+                                | KEY_VOLUMEDOWN
+                                | KEY_VOLUMEUP
+                                | KEY_MUTE
+                        )
+                    {
+                        self.raw_keys.push_back(RawKeyEvent { code, value, sym_ascii });
+                        if self.raw_keys.len() > 128 {
+                            self.raw_keys.pop_front();
+                        }
                     }
 
                     match code {
@@ -330,9 +369,34 @@ impl EvdevSource {
         self.typed.pop_front()
     }
 
+    /// Pop the next raw physical key event (for `Kali Desktop` Keyboard/Trackpad input mode).
+    pub fn poll_raw_key(&mut self) -> Option<RawKeyEvent> {
+        if self.raw_keys.is_empty() {
+            self.drain();
+        }
+        self.raw_keys.pop_front()
+    }
+
+    /// Enable or disable `raw_keys` capture (`run_desktop_input`), ensuring `raw_keys`
+    /// never accumulates unconsumed events on normal menus/screens (which would keep
+    /// `wait()` from sleeping in `poll(2)`!).
+    pub fn set_raw_mode(&mut self, enabled: bool) {
+        self.raw_mode = enabled;
+        if !enabled {
+            self.raw_keys.clear();
+        }
+    }
+
+    /// Clear queued semantic & typed events while consuming `poll_raw_key` directly.
+    pub fn discard_cooked(&mut self) {
+        self.queue.clear();
+        self.typed.clear();
+    }
+
     /// Clear queued semantic navigation events when consuming `poll_typed` directly.
     pub fn discard_navigation(&mut self) {
         self.queue.clear();
+        self.raw_keys.clear();
     }
 
     /// Discard buffered events (e.g., when transitioning into or out of a foreground `/dev/fb_lcd` app).
@@ -340,6 +404,7 @@ impl EvdevSource {
         self.drain();
         self.queue.clear();
         self.typed.clear();
+        self.raw_keys.clear();
         self.esc_down_since = None;
     }
 
@@ -348,7 +413,25 @@ impl EvdevSource {
         self.drain();
         self.queue.clear();
         self.typed.clear();
+        self.raw_keys.clear();
         self.esc_down_since.is_some_and(|t| t.elapsed() >= limit)
+    }
+
+    /// Whether physical `Ctrl` and `Opt`/`Alt` are both held right now.
+    pub fn ctrl_alt_held(&self) -> bool {
+        self.ctrl && self.alt
+    }
+
+    pub fn shift_held(&self) -> bool {
+        self.shift
+    }
+
+    pub fn alt_held(&self) -> bool {
+        self.alt
+    }
+
+    pub fn ctrl_held(&self) -> bool {
+        self.ctrl
     }
 
     pub fn fds(&self) -> Vec<std::os::fd::BorrowedFd<'_>> {
@@ -360,7 +443,10 @@ impl EvdevSource {
     /// waking the UI loop in <0.1ms on physical TCA8418 keypresses while keeping CPU idle.
     pub fn wait(&self, timeout: Duration) {
         use std::os::fd::AsRawFd;
-        if !self.queue.is_empty() || !self.typed.is_empty() {
+        if !self.queue.is_empty()
+            || !self.typed.is_empty()
+            || (self.raw_mode && !self.raw_keys.is_empty())
+        {
             return;
         }
         let mut pfds: Vec<libc::pollfd> = self

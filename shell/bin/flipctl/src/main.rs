@@ -303,6 +303,13 @@ mod demo {
         Rail(cz::Rail),
         UsbGadget,
         HdmiMode,
+        DesktopInput,
+        DesktopVnc,
+        DesktopWs,
+        DesktopLayout,
+        DesktopAudioSink,
+        DesktopRes,
+        DesktopLaunch(&'static str),
         Stealth,
         WebKvm,
         CapUart,
@@ -317,6 +324,7 @@ mod demo {
     #[derive(Copy, Clone, PartialEq, Eq, Debug)]
     pub enum Detail {
         System,
+        Desktop,
         Ethernet,
         Routing,
         Disk,
@@ -329,6 +337,7 @@ mod demo {
         pub fn title(self) -> &'static str {
             match self {
                 Detail::System => "System info",
+                Detail::Desktop => "Desktop info",
                 Detail::Ethernet => "Ethernet",
                 Detail::Routing => "Routing info",
                 Detail::Disk => "Disk info",
@@ -353,6 +362,12 @@ mod demo {
         Rail(cz::Rail),
         UsbGadget,
         HdmiMode,
+        DesktopMain,
+        DesktopVnc,
+        DesktopWs,
+        DesktopLayout,
+        DesktopAudioSink,
+        DesktopRes,
         Stealth,
         WebKvm,
         CapUart,
@@ -423,15 +438,37 @@ mod demo {
         ],
     };
 
+    #[rustfmt::skip]
+    pub static DESKTOP: Menu = Menu {
+        title: "Kali Desktop",
+        rows: &[
+            Row { label: "Input (Kbd + Mouse)", icon: 0, frames: 1, stat: Stat::None, act: Act::DesktopInput },
+            Row { label: "Desktop info", icon: 0, frames: 1, stat: Stat::None, act: Act::Detail(Detail::Desktop) },
+            Row { label: "Desktop Mode", icon: 0, frames: 1, stat: Stat::HdmiMode, act: Act::HdmiMode },
+            Row { label: "Remote VNC (:5900)", icon: 0, frames: 1, stat: Stat::DesktopVnc, act: Act::DesktopVnc },
+            Row { label: "Workspace", icon: 0, frames: 1, stat: Stat::DesktopWs, act: Act::DesktopWs },
+            Row { label: "Window Layout", icon: 0, frames: 1, stat: Stat::DesktopLayout, act: Act::DesktopLayout },
+            Row { label: "Audio Output", icon: 0, frames: 1, stat: Stat::DesktopAudioSink, act: Act::DesktopAudioSink },
+            Row { label: "Display Mode", icon: 0, frames: 1, stat: Stat::DesktopRes, act: Act::DesktopRes },
+            Row { label: "Open Terminal", icon: 0, frames: 1, stat: Stat::None, act: Act::DesktopLaunch("launch-term") },
+            Row { label: "Open App Menu", icon: 0, frames: 1, stat: Stat::None, act: Act::DesktopLaunch("launch-menu") },
+            Row { label: "Open Web Browser", icon: 0, frames: 1, stat: Stat::None, act: Act::DesktopLaunch("launch-browser") },
+            Row { label: "Tiling Tutorial", icon: 0, frames: 1, stat: Stat::None, act: Act::DesktopLaunch("launch-tutorial") },
+        ],
+    };
+
     pub fn is_card_menu(menu: &'static Menu) -> bool {
         std::ptr::eq(menu, &KALI)
+            || std::ptr::eq(menu, &DESKTOP)
             || std::ptr::eq(menu, &HARDWARE)
             || std::ptr::eq(menu, &NETWORK)
             || std::ptr::eq(menu, &SETTINGS)
     }
 
     pub fn card_menu(title: &str) -> Option<&'static Menu> {
-        [&KALI, &HARDWARE, &NETWORK, &SETTINGS].into_iter().find(|menu| menu.title == title)
+        [&KALI, &DESKTOP, &HARDWARE, &NETWORK, &SETTINGS]
+            .into_iter()
+            .find(|menu| menu.title == title)
     }
 
     #[rustfmt::skip]
@@ -459,12 +496,13 @@ mod demo {
         ],
     };
 
-    /// Main menu combining Kali Linux (primary), CardputerZero HW, unified Apps, and Settings.
+    /// Main menu combining Kali Linux (primary), Kali Desktop, CardputerZero HW, unified Apps, and Settings.
     #[rustfmt::skip]
     pub static MAIN: Menu = Menu {
         title: "",
         rows: &[
             Row { label: "Kali Arsenal", icon: 6, frames: 9, stat: Stat::None, act: Act::Sub(&KALI) },
+            Row { label: "Kali Desktop", icon: 10, frames: 1, stat: Stat::DesktopMain, act: Act::Sub(&DESKTOP) },
             Row { label: "Cardputer HW", icon: 1, frames: 1, stat: Stat::None, act: Act::Sub(&HARDWARE) },
             Row { label: "Network", icon: 5, frames: 10, stat: Stat::None, act: Act::Sub(&NETWORK) },
             Row { label: "Apps", icon: 3, frames: 9, stat: Stat::None, act: Act::Apps },
@@ -497,6 +535,12 @@ mod demo {
             Stat::Rail(rail) => rail.status(),
             Stat::UsbGadget => cz::usb_gadget_status(),
             Stat::HdmiMode => cz::hdmi_status(),
+            Stat::DesktopMain => flipper_ui::desktop::main_menu_status(),
+            Stat::DesktopVnc => flipper_ui::desktop::vnc_status(),
+            Stat::DesktopWs => flipper_ui::desktop::workspace_status(),
+            Stat::DesktopLayout => flipper_ui::desktop::layout_status(),
+            Stat::DesktopAudioSink => flipper_ui::desktop::audio_sink_status(),
+            Stat::DesktopRes => flipper_ui::desktop::resolution_status(),
             Stat::Stealth => cz::stealth_status(),
             Stat::WebKvm => cz::web_kvm_status(),
             Stat::CapUart => cz::cap_uart_status(),
@@ -759,6 +803,7 @@ mod detail {
     /// screen is ever open, and dropping this stops exactly one thread.
     pub enum Live {
         System(Watch<System>),
+        Desktop(Watch<flipper_ui::desktop::DesktopSnap>),
         Ethernet(Watch<Vec<flipper_ui::sysinfo::Iface>>),
         Routing(flipper_ui::route_watch::RouteWatch),
         Disk(Watch<Disks>),
@@ -1135,6 +1180,12 @@ mod detail {
                     Battery::default(),
                     sysinfo::battery,
                 )),
+                Detail::Desktop => Live::Desktop(Watch::spawn(
+                    "watch-desktop",
+                    Duration::from_millis(1500),
+                    flipper_ui::desktop::DesktopSnap::default(),
+                    flipper_ui::desktop::probe_live,
+                )),
                 Detail::Profile => Live::Profile(ProfileScreen::open()),
                 Detail::Revisions => Live::Revisions(sysinfo::install()),
             }
@@ -1143,6 +1194,7 @@ mod detail {
         pub fn take_dirty(&self) -> bool {
             match self {
                 Live::System(w) => w.take_dirty(),
+                Live::Desktop(w) => w.take_dirty(),
                 Live::Ethernet(w) => w.take_dirty(),
                 Live::Routing(w) => w.take_dirty(),
                 Live::Disk(w) => w.take_dirty(),
@@ -1160,6 +1212,7 @@ mod detail {
             match self {
                 Live::Ethernet(_) => Vec::new(),
                 Live::System(w) => system_rows(&w.get()),
+                Live::Desktop(w) => desktop_rows(&w.get()),
                 Live::Routing(w) => routing_rows(&w.get()),
                 Live::Disk(w) => disk_rows(&w.get()),
                 Live::Battery(w) => battery_rows(&w.get()),
@@ -1209,6 +1262,7 @@ mod detail {
                 Live::Revisions(_) => {
                     ["Back", "", "", "QR", self.next_stop(offset).map_or("", |s| s.1)]
                 }
+                Live::Desktop(_) => ["Back", "", "", "", "Input"],
                 _ => ["Back", "", "", "", ""],
             }
         }
@@ -1264,6 +1318,66 @@ mod detail {
                 _ => false,
             }
         }
+    }
+
+    /// Live Kali Sway Desktop overview (`Kali Desktop -> Desktop info`).
+    fn desktop_rows(snap: &flipper_ui::desktop::DesktopSnap) -> Vec<DetailRow> {
+        let state_str = if snap.active {
+            if snap.output_label.is_empty() {
+                "Active".to_string()
+            } else {
+                format!("Active ({})", snap.output_label)
+            }
+        } else {
+            "Stopped".to_string()
+        };
+        let out_str = if snap.active && !snap.output_mode.is_empty() {
+            snap.output_mode.clone()
+        } else if snap.active && !snap.output_label.is_empty() {
+            snap.output_label.clone()
+        } else {
+            "--".to_string()
+        };
+        let focus_str = if !snap.active {
+            "--".to_string()
+        } else if snap.focused_title.is_empty() {
+            format!("Empty ({} win)", snap.window_count)
+        } else {
+            snap.focused_title.clone()
+        };
+        let vnc_addr = match snap.vnc {
+            "usb" => "10.55.0.1:5900".to_string(),
+            "lan" => {
+                if snap.primary_ip.is_empty() {
+                    "0.0.0.0:5900".to_string()
+                } else {
+                    format!("{}:5900", snap.primary_ip)
+                }
+            }
+            _ => "OFF".to_string(),
+        };
+        let vnc_creds = if snap.vnc == "off" { "Enable in menu" } else { "kali / kali" };
+        let audio_str = if snap.audio_hdmi { "HDMI Audio" } else { "Speaker / 3.5mm" };
+        let mem_detail = if snap.zram_used_mb > 0 {
+            format!("{}/{}M (+{}M zram)", snap.ram_used_mb, snap.ram_total_mb, snap.zram_used_mb)
+        } else {
+            format!("{}/{}M", snap.ram_used_mb, snap.ram_total_mb)
+        };
+
+        vec![
+            row("State", &state_str),
+            row("Display", &out_str),
+            row("Workspaces", &snap.workspace_strip()),
+            row("Focused", &focus_str),
+            divider(),
+            row("Remote VNC", &vnc_addr),
+            dim("VNC Login", vnc_creds),
+            row("Audio Out", audio_str),
+            divider(),
+            gauge("CPU", snap.cpu_pct),
+            gauge("RAM", snap.ram_pct),
+            dim("Memory", &mem_detail),
+        ]
     }
 
     /// routing.js: a "Default gateways:" heading, then one line per route.
@@ -2663,6 +2777,439 @@ fn run_fb_app(
     Ok(())
 }
 
+/// Build the 10-row `Input (Kbd + Pad)` Companion HUD for the 1.9" LCD.
+///
+/// Uses pure ASCII glyphs (no Unicode bullets/ellipses outside `0x20..=0x7e`) and
+/// dedicated left/right columns (`DetailRow` `kind: 0`) so every shortcut and action
+/// renders without truncation or mysterious abbreviations.
+#[cfg(feature = "slint")]
+fn desktop_input_hud_rows(
+    snap: &flipper_ui::desktop::DesktopSnap,
+    trackpad: bool,
+    drag_lock: bool,
+    mods: (bool, bool, bool),
+) -> Vec<flipper_ui::ui::DetailRow> {
+    use flipper_ui::ui::DetailRow;
+
+    let mk_row = |label: &str, value: &str, dim: bool| DetailRow {
+        kind: 0,
+        label: label.into(),
+        value: value.into(),
+        percent: 0,
+        dim,
+    };
+    let mk_text = |line: &str, dim: bool| DetailRow {
+        kind: 3,
+        label: line.into(),
+        value: "".into(),
+        percent: 0,
+        dim,
+    };
+    let mk_div = || DetailRow {
+        kind: 1,
+        label: "".into(),
+        value: "".into(),
+        percent: 0,
+        dim: false,
+    };
+
+    let mut mode_str = if !trackpad {
+        String::from("KBD")
+    } else if drag_lock {
+        String::from("MOUSE DRAG")
+    } else {
+        String::from("MOUSE")
+    };
+    if mods.0 {
+        mode_str.push_str(" [SHF]");
+    }
+    if mods.1 {
+        mode_str.push_str(" [OPT]");
+    }
+    if mods.2 {
+        mode_str.push_str(" [CTL]");
+    }
+
+    let ws_str = if snap.active {
+        snap.workspace_strip()
+    } else {
+        String::from("Starting..")
+    };
+
+    let focus_str = if !snap.active {
+        String::from("Launching Sway..")
+    } else if snap.focused_title.is_empty() {
+        format!("Empty (WS {})", snap.workspace)
+    } else {
+        snap.focused_title.clone()
+    };
+
+    let vitals_left = match snap.cpu_temp_c {
+        Some(c) => format!("{}% {c}C | {}/{}M", snap.cpu_pct, snap.ram_used_mb, snap.ram_total_mb),
+        None => format!("{}% | {}/{}M", snap.cpu_pct, snap.ram_used_mb, snap.ram_total_mb),
+    };
+    let net_str = if !snap.primary_ip.is_empty() {
+        snap.primary_ip.clone()
+    } else if snap.net_line.is_empty() {
+        "--".to_string()
+    } else {
+        snap.net_line.clone()
+    };
+
+    let mut rows = vec![
+        DetailRow {
+            kind: 5,
+            label: mode_str.into(),
+            value: ws_str.into(),
+            percent: 0,
+            dim: false,
+        },
+        mk_row("Focus", &focus_str, false),
+        DetailRow {
+            kind: 2,
+            label: "CPU".into(),
+            value: "".into(),
+            percent: snap.cpu_pct,
+            dim: false,
+        },
+        DetailRow {
+            kind: 2,
+            label: "RAM".into(),
+            value: "".into(),
+            percent: snap.ram_pct,
+            dim: false,
+        },
+        mk_row(&vitals_left, &net_str, true),
+        mk_div(),
+    ];
+
+    if trackpad {
+        rows.push(mk_row("F / Z X C", "Move Cursor", false));
+        rows.push(mk_row("Enter / Bksp", "Left / Right Click", false));
+        rows.push(mk_row("Tab", "Drag Lock", false));
+        rows.push(mk_row("W / S", "Scroll Up / Down", false));
+        rows.push(mk_row("Opt + 1..5", "Switch Workspace", false));
+        rows.push(mk_text("Ctrl+Opt: Kbd | Fn+H: Help | Hold ESC", true));
+    } else if snap.window_count == 0 {
+        rows.push(mk_row("Opt + Enter", "Open Terminal", false));
+        rows.push(mk_row("Opt + Space", "App Launcher", false));
+        rows.push(mk_row("Opt + W", "Web Browser", false));
+        rows.push(mk_row("Opt + 1..5", "Switch Workspace", false));
+        rows.push(mk_row("Fn + H", "Tiling Guide", false));
+        rows.push(mk_text("Ctrl+Opt: Mouse | Hold ESC: Exit", true));
+    } else {
+        rows.push(mk_row("Opt + Arrows", "Switch Focus", false));
+        rows.push(mk_row("Opt + Shift + Arw", "Move Window", false));
+        rows.push(mk_row("Opt + T / E", "Tabs / Split", false));
+        rows.push(mk_row("Opt + Shift + F", "Fullscreen", false));
+        rows.push(mk_row("Opt + Shift + Q", "Close Window", false));
+        rows.push(mk_text("Ctrl+Opt: Mouse | Fn+H: Help | Hold ESC", true));
+    }
+
+    rows
+}
+
+/// Interactive `Kali Desktop` Keyboard + Trackpad input bridge on the 1.9" LCD.
+///
+/// Forwards all 46 physical `TCA8418` keys (including `Opt` = `Alt`, `Ctrl`, `Shift`,
+/// and `Sym` punctuation) + smooth 60 Hz D-pad mouse/scroll emulation into `seat0`
+/// via `/dev/uinput` (`czctl-desktop-hid`):
+///   - `Ctrl + Opt`: Toggle between `KEYBOARD` and `TRACKPAD` modes
+///   - Tap `ESC` (<650ms): Send normal `Escape` key to the desktop
+///   - Hold `ESC` (>=650ms): Release all keys/buttons and return to `Kali Desktop` menu
+#[cfg(all(feature = "device", feature = "slint"))]
+#[allow(clippy::too_many_arguments)]
+fn run_desktop_input(
+    screen: &flipper_ui::ui::Root,
+    window: &std::rc::Rc<slint::platform::software_renderer::MinimalSoftwareWindow>,
+    frame: &mut Vec<flipper_ui::pixel::Gray8>,
+    sink: &mut Option<PanelOut>,
+    input: &mut Option<flipper_ui::evdev::EvdevSource>,
+    desktop_hid: &mut Option<flipper_ui::uinput::DesktopHidInjector>,
+    #[cfg(feature = "remote")] web: &mut Option<flipper_ui::remote::RemoteView>,
+) -> Result<(), String> {
+    use flipper_ui::ui::Screen;
+    use flipper_ui::uinput::{BTN_LEFT, BTN_RIGHT};
+    use flipper_ui::{Frame, FrameSink, PANEL_H, PANEL_W};
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    if desktop_hid.is_none() {
+        *desktop_hid = flipper_ui::uinput::DesktopHidInjector::open()
+            .map_err(|e| format!("uinput unavailable: {e}"))
+            .ok();
+    }
+    let Some(hid) = desktop_hid.as_mut() else {
+        return Err("Desktop /dev/uinput injector unavailable".into());
+    };
+    let Some(inp) = input.as_mut() else {
+        return Err("Keypad input unavailable".into());
+    };
+
+    // Auto-start Sway desktop (`always` policy) if the user enters Input mode while it is off.
+    if !flipper_ui::desktop::socket_live()
+        && std::path::Path::new("/usr/local/bin/cz-hdmi-hotplug").exists()
+    {
+        std::thread::spawn(|| {
+            let _ = Command::new("sudo")
+                .args(["-n", "/usr/local/bin/cz-hdmi-hotplug", "always"])
+                .status();
+        });
+    }
+
+    inp.clear_queues();
+    inp.set_raw_mode(true);
+    hid.release_all();
+
+    let mut trackpad = false;
+    let mut drag_lock = false;
+    let mut chord_latched = false;
+    let mut esc_down_at: Option<Instant> = None;
+    let mut dir_up = false;
+    let mut dir_down = false;
+    let mut dir_left = false;
+    let mut dir_right = false;
+    let mut move_ticks: u32 = 0;
+    let mut last_move = Instant::now();
+    let mut last_hud = Instant::now() - Duration::from_secs(5);
+    let mut prev_mods = (false, false, false);
+    let mut prev_sig: Vec<(i32, String, String, i32, bool)> = Vec::new();
+    let mut force_redraw = true;
+
+    // Bare detail layout (`breadcrumb == ""`) unlocks 10 crisp rows on the handheld LCD!
+    screen.set_breadcrumb("".into());
+    screen.set_detail_qr(slint::Image::default());
+    screen.set_detail_asides(slint::ModelRc::new(slint::VecModel::from(
+        Vec::<slint::SharedString>::new(),
+    )));
+    screen.set_detail_offset(0);
+    screen.set_detail_at_start(false);
+    screen.set_detail_at_end(false);
+    screen.set_detail_buttons(demo::labels(&["", "", "", "", ""]));
+    screen.set_screen(Screen::Detail);
+
+    loop {
+        if esc_down_at.is_some_and(|t| t.elapsed() >= Duration::from_millis(650)) {
+            break;
+        }
+
+        while let Some(ev) = inp.poll_raw_key() {
+            let down = ev.value != 0;
+            let is_edge = ev.value == 0 || ev.value == 1;
+
+            // `Ctrl + Opt` (`KEY_LEFTCTRL` + `KEY_LEFTALT`) flips Keyboard <-> Trackpad.
+            if inp.ctrl_alt_held() {
+                if !chord_latched && ev.value == 1 && matches!(ev.code, 29 | 97 | 56 | 100) {
+                    chord_latched = true;
+                    hid.release_all();
+                    trackpad = !trackpad;
+                    drag_lock = false;
+                    dir_up = false;
+                    dir_down = false;
+                    dir_left = false;
+                    dir_right = false;
+                    move_ticks = 0;
+                    force_redraw = true;
+                    continue;
+                }
+            } else {
+                chord_latched = false;
+            }
+
+            // `ESC` (`1`): quick tap sends Escape to desktop; holding >=650ms exits Input mode.
+            if ev.code == 1 {
+                if ev.value == 1 {
+                    esc_down_at = Some(Instant::now());
+                } else if ev.value == 0 {
+                    if let Some(t) = esc_down_at.take() {
+                        if t.elapsed() < Duration::from_millis(650) {
+                            hid.send_code(1, true);
+                            hid.send_code(1, false);
+                        }
+                    }
+                }
+                continue;
+            }
+
+            if trackpad && !inp.alt_held() {
+                match ev.code {
+                    // Both `Fn` arrows (`103/108/105/106`) AND direct `F / X / Z / C` (`33/45/44/46`)!
+                    103 | 33 => {
+                        if is_edge {
+                            dir_up = down;
+                        }
+                        continue;
+                    }
+                    108 | 45 => {
+                        if is_edge {
+                            dir_down = down;
+                        }
+                        continue;
+                    }
+                    105 | 44 => {
+                        if is_edge {
+                            dir_left = down;
+                        }
+                        continue;
+                    }
+                    106 | 46 => {
+                        if is_edge {
+                            dir_right = down;
+                        }
+                        continue;
+                    }
+                    // `Enter` = Left Click (also releases drag lock)
+                    28 | 96 => {
+                        if is_edge {
+                            if !down && drag_lock {
+                                drag_lock = false;
+                                force_redraw = true;
+                            }
+                            hid.send_code(BTN_LEFT, down);
+                        }
+                        continue;
+                    }
+                    // `Backspace` = Right Click
+                    14 => {
+                        if is_edge {
+                            hid.send_code(BTN_RIGHT, down);
+                        }
+                        continue;
+                    }
+                    // `Tab` = Toggle Drag Lock (holds Left Mouse Button while moving cursor)
+                    15 => {
+                        if ev.value == 1 {
+                            drag_lock = !drag_lock;
+                            hid.send_code(BTN_LEFT, drag_lock);
+                            force_redraw = true;
+                        }
+                        continue;
+                    }
+                    // `W` / `PageUp` = Scroll Up, `S` / `PageDown` = Scroll Down
+                    17 | 104 => {
+                        if ev.value == 1 || ev.value == 2 {
+                            hid.scroll(1);
+                        }
+                        continue;
+                    }
+                    31 | 109 => {
+                        if ev.value == 1 || ev.value == 2 {
+                            hid.scroll(-1);
+                        }
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+
+            if is_edge {
+                if let Some(ascii) = ev.sym_ascii {
+                    hid.send_sym(ev.code, ascii, down, inp.shift_held());
+                } else {
+                    hid.send_code(ev.code, down);
+                }
+            }
+        }
+        inp.discard_cooked();
+
+        // Also allow `:8899` Web KVM Back-hold exit or key injection while viewing Input HUD
+        #[cfg(feature = "remote")]
+        if let Some(view) = web.as_mut() {
+            use flipper_ui::InputSource;
+            while let Some(ev) = view.poll() {
+                if ev.key == flipper_ui::FlipperKey::Back && ev.down {
+                    esc_down_at.get_or_insert_with(Instant::now);
+                } else if ev.key == flipper_ui::FlipperKey::Back && !ev.down {
+                    esc_down_at = None;
+                } else {
+                    hid.send_code(flipper_ui::uinput::fb_evdev_for_flipper(ev.key), ev.down);
+                }
+            }
+            while let Some(raw) = view.poll_raw() {
+                if raw.evdev == 1 {
+                    esc_down_at = raw.down.then(Instant::now);
+                } else {
+                    hid.send_code(raw.evdev, raw.down);
+                }
+            }
+        }
+
+        // Smooth 60 Hz relative pointer movement in Trackpad mode
+        if trackpad && last_move.elapsed() >= Duration::from_millis(16) {
+            last_move = Instant::now();
+            let vx = i32::from(dir_right) - i32::from(dir_left);
+            let vy = i32::from(dir_down) - i32::from(dir_up);
+            if vx != 0 || vy != 0 {
+                move_ticks = move_ticks.saturating_add(1);
+                let speed = match move_ticks {
+                    1..=4 => 3,
+                    5..=12 => 6,
+                    13..=24 => 10,
+                    _ => 15,
+                };
+                hid.move_rel(vx * speed, vy * speed);
+            } else {
+                move_ticks = 0;
+            }
+        }
+
+        let cur_mods = (inp.shift_held(), inp.alt_held(), inp.ctrl_held());
+        if cur_mods != prev_mods {
+            prev_mods = cur_mods;
+            force_redraw = true;
+        }
+
+        if force_redraw || last_hud.elapsed() >= Duration::from_millis(1500) {
+            let must_paint = force_redraw;
+            force_redraw = false;
+            last_hud = Instant::now();
+            let snap = flipper_ui::desktop::snapshot();
+            let rows = desktop_input_hud_rows(&snap, trackpad, drag_lock, cur_mods);
+            let sig: Vec<(i32, String, String, i32, bool)> = rows
+                .iter()
+                .map(|r| (r.kind, r.label.to_string(), r.value.to_string(), r.percent, r.dim))
+                .collect();
+            if must_paint || sig != prev_sig {
+                prev_sig = sig;
+                screen.set_detail_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+                window.request_redraw();
+                slint::platform::update_timers_and_animations();
+                if flipper_ui::slint_render::render_into(window, frame).is_some() {
+                    let full = flipper_ui::Rect::new(0, 0, PANEL_W, PANEL_H);
+                    let composed = Frame::new(frame, PANEL_W, PANEL_H);
+                    if let Some(s) = sink.as_mut() {
+                        let _ = s.commit(composed, full);
+                    }
+                    #[cfg(feature = "remote")]
+                    if let Some(view) = web.as_mut() {
+                        let _ = view.commit(composed, full);
+                    }
+                }
+            }
+        }
+
+        let wait_ms = if trackpad && (dir_up || dir_down || dir_left || dir_right) {
+            8
+        } else if esc_down_at.is_some() {
+            20
+        } else {
+            40
+        };
+        inp.wait(Duration::from_millis(wait_ms));
+    }
+
+    hid.release_all();
+    // Drain the trailing ESC release so exiting doesn't immediately back out of `Kali Desktop`!
+    let settle_until = Instant::now() + Duration::from_millis(120);
+    while Instant::now() < settle_until {
+        inp.clear_queues();
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    inp.set_raw_mode(false);
+    inp.clear_queues();
+    Ok(())
+}
+
 /// An app running as a client of the host compositor.
 ///
 /// One headless output and workspace of its own in the shared sway, sized to whatever
@@ -3600,7 +4147,10 @@ fn apply_idle(
     screen.set_has_profile(false);
     // Clamped here as well as on a key: a cable coming out shortens the list, and a
     // window left past the end drew every line invisible and an empty screen.
-    let lines = flipper_ui::status::idle_lines(&idle.links);
+    let primary_v4 = idle.links.iter().find_map(|l| l.v4.first().map(String::as_str));
+    let mut combined_links = idle.links.clone();
+    combined_links.extend(flipper_ui::desktop::idle_extra_links(primary_v4));
+    let lines = flipper_ui::status::idle_lines(&combined_links);
     let scroll =
         scroll.min(flipper_ui::status::idle_scroll_max(&lines, screen.get_links_h() as i32));
     screen.set_link_offset(lines.get(scroll).map_or(0.0, |l| l.y as f32));
@@ -3798,6 +4348,7 @@ fn png(
         let net = flipper_ui::net::NetSource::spawn().get();
         let menu = match name {
             "kali" => &demo::KALI,
+            "desktop" => &demo::DESKTOP,
             "hardware" | "hw" => &demo::HARDWARE,
             "network" => &demo::NETWORK,
             "settings" => &demo::SETTINGS,
@@ -3850,11 +4401,31 @@ fn png(
             screen.set_screen(Screen::Manager);
         }
     }
+    if let Some(name) = which.as_deref().filter(|n| n.starts_with("desktop-input")) {
+        let mut snap = flipper_ui::desktop::probe_live();
+        snap.active = true;
+        snap.cpu_pct = 28;
+        if name == "desktop-input-wins" || name == "desktop-input-pad" {
+            snap.window_count = 2;
+            snap.occupied_mask = 0b00011;
+            snap.focused_title = "kali@cardputerzero: ~".into();
+        }
+        let pad = name == "desktop-input-pad";
+        let mods = if name == "desktop-input-wins" { (true, false, false) } else { (false, false, false) };
+        let rows = desktop_input_hud_rows(&snap, pad, false, mods);
+        screen.set_breadcrumb("".into());
+        screen.set_detail_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+        screen.set_detail_buttons(demo::labels(&["", "", "", "", ""]));
+        screen.set_detail_offset(0);
+        screen.set_screen(Screen::Detail);
+    }
+
     // Any detail screen can be rendered on its own, with whatever the host it
     // runs on actually reports.
     if let Some(name) = which.as_deref() {
         let want = match name {
             "system" | "system-qr" => Some(demo::Detail::System),
+            "desktop-info" => Some(demo::Detail::Desktop),
             "revisions" | "revisions-qr" => Some(demo::Detail::Revisions),
             "ethernet" => Some(demo::Detail::Ethernet),
             "routing" => Some(demo::Detail::Routing),
@@ -4075,6 +4646,13 @@ fn panel(
             .map_err(|e| eprintln!("uinput         unavailable: {e}"))
             .ok()
     };
+    let mut desktop_hid = if headless || wayland {
+        None
+    } else {
+        flipper_ui::uinput::DesktopHidInjector::open()
+            .map_err(|e| eprintln!("desktop-hid    unavailable: {e}"))
+            .ok()
+    };
 
     // The browser view is a second sink over the same frames and a second source
     // of the same key events, so nothing downstream can tell a remote click from
@@ -4139,6 +4717,9 @@ fn panel(
     // The idle screen's address list, scrolled this many lines down.
     let mut link_scroll = apply_idle(&screen, &idle, 0);
     let mut last_stealth_shown = flipper_ui::leds::cz::stealth_enabled();
+    let mut was_desktop_live = flipper_ui::desktop::socket_live();
+    let mut last_vnc_shown = flipper_ui::desktop::vnc_mode();
+    let mut desktop_watch_tick = Instant::now();
     let mut sensor_poll = Instant::now();
     let mut link_poll = Instant::now();
     // The charger's power reading, polled only while the idle screen is up: every
@@ -4333,6 +4914,7 @@ fn panel(
         ForceUpdate,
         RebootNow,
         EnableCapUartAndReboot,
+        EnterDesktopInput,
     }
     let mut dialog: Option<Dialog> = None;
     // A dialog that only reports, and when it closes by itself: the lines it was
@@ -7544,7 +8126,10 @@ fn panel(
             if screen.get_screen() == Screen::Idle
                 && matches!(event.key, FlipperKey::Up | FlipperKey::Down)
             {
-                let lines = flipper_ui::status::idle_lines(&idle.links);
+                let primary_v4 = idle.links.iter().find_map(|l| l.v4.first().map(String::as_str));
+    let mut combined_links = idle.links.clone();
+    combined_links.extend(flipper_ui::desktop::idle_extra_links(primary_v4));
+    let lines = flipper_ui::status::idle_lines(&combined_links);
                 let last = flipper_ui::status::idle_scroll_max(&lines, screen.get_links_h() as i32);
                 link_scroll = match event.key {
                     FlipperKey::Down => (link_scroll + 1).min(last),
@@ -7864,6 +8449,11 @@ fn panel(
                     | demo::Act::Audio
                     | demo::Act::UsbGadget
                     | demo::Act::HdmiMode
+                    | demo::Act::DesktopVnc
+                    | demo::Act::DesktopWs
+                    | demo::Act::DesktopLayout
+                    | demo::Act::DesktopAudioSink
+                    | demo::Act::DesktopRes
                     | demo::Act::WebKvm
             );
 
@@ -7949,6 +8539,11 @@ fn panel(
                         demo::Act::Audio => flipper_ui::audio::step_volume(right),
                         demo::Act::UsbGadget => flipper_ui::leds::cz::step_usb_gadget(right),
                         demo::Act::HdmiMode => flipper_ui::leds::cz::step_hdmi_mode(right),
+                        demo::Act::DesktopVnc => flipper_ui::desktop::step_vnc(right),
+                        demo::Act::DesktopWs => flipper_ui::desktop::step_workspace(right),
+                        demo::Act::DesktopLayout => flipper_ui::desktop::step_layout(right),
+                        demo::Act::DesktopAudioSink => flipper_ui::desktop::toggle_audio_sink(),
+                        demo::Act::DesktopRes => flipper_ui::desktop::step_resolution(right),
                         demo::Act::WebKvm => {
                             flipper_ui::leds::cz::step_web_kvm_mode(right);
                             #[cfg(feature = "remote")]
@@ -7988,6 +8583,11 @@ fn panel(
                         demo::Act::Audio => flipper_ui::audio::toggle_mute(),
                         demo::Act::UsbGadget => flipper_ui::leds::cz::step_usb_gadget(true),
                         demo::Act::HdmiMode => flipper_ui::leds::cz::step_hdmi_mode(true),
+                        demo::Act::DesktopVnc => flipper_ui::desktop::step_vnc(true),
+                        demo::Act::DesktopWs => flipper_ui::desktop::step_workspace(true),
+                        demo::Act::DesktopLayout => flipper_ui::desktop::step_layout(true),
+                        demo::Act::DesktopAudioSink => flipper_ui::desktop::toggle_audio_sink(),
+                        demo::Act::DesktopRes => flipper_ui::desktop::step_resolution(true),
                         demo::Act::WebKvm => {
                             flipper_ui::leds::cz::step_web_kvm_mode(true);
                             #[cfg(feature = "remote")]
@@ -8117,6 +8717,37 @@ fn panel(
                         let _ = flipper_ui::leds::cz::set_cap_uart(true);
                         eprintln!("action         enabled Cap UART & rebooting for GPS");
                         flipper_ui::system::reboot();
+                    } else if slot == Some(4) && d.act == DialogAct::EnterDesktopInput {
+                        let prev_screen = screen.get_screen();
+                        let res = run_desktop_input(
+                            &screen,
+                            &window,
+                            &mut frame,
+                            &mut sink,
+                            &mut input,
+                            &mut desktop_hid,
+                            #[cfg(feature = "remote")]
+                            &mut web,
+                        );
+                        was_desktop_live = flipper_ui::desktop::socket_live();
+                        if let Err(why) = res {
+                            dialog = Some(Dialog {
+                                lines: vec!["Desktop Input".into(), why],
+                                left: "Back",
+                                right: "",
+                                act: DialogAct::None,
+                            });
+                        }
+                        if prev_screen == Screen::Idle {
+                            link_scroll = apply_idle(&screen, &idle, link_scroll);
+                            screen.set_screen(Screen::Idle);
+                        } else {
+                            menu_again!();
+                        }
+                        was_app_panel = true;
+                        drop_pending = true;
+                        last_activity = Instant::now();
+                        window.request_redraw();
                     } else if let DialogAct::Install(idx) = d.act {
                         // Confirmed, or backed out of. The queue is the runtime first
                         // and the app second, so a script is never on the device
@@ -8361,6 +8992,34 @@ fn panel(
                         {
                             detail_qr = true;
                             detail_dirty = true;
+                        }
+                        FlipperKey::Run if matches!(live, Some(detail::Live::Desktop(_))) => {
+                            let res = run_desktop_input(
+                                &screen,
+                                &window,
+                                &mut frame,
+                                &mut sink,
+                                &mut input,
+                                &mut desktop_hid,
+                                #[cfg(feature = "remote")]
+                                &mut web,
+                            );
+                            was_desktop_live = flipper_ui::desktop::socket_live();
+                            if let Err(why) = res {
+                                dialog = Some(Dialog {
+                                    lines: vec!["Desktop Input".into(), why],
+                                    left: "Back",
+                                    right: "",
+                                    act: DialogAct::None,
+                                });
+                            }
+                            let trail = demo::crumb(&stack, demo::Detail::Desktop.title());
+                            screen.set_breadcrumb(trail.as_str().into());
+                            detail_dirty = true;
+                            was_app_panel = true;
+                            drop_pending = true;
+                            last_activity = Instant::now();
+                            window.request_redraw();
                         }
                         // Software Revisions, over System info, when there is a record
                         // to show: the key is blank otherwise.
@@ -8937,6 +9596,42 @@ fn panel(
                         demo::Act::LockScreen => {
                             want_lock_now = true;
                         }
+                        demo::Act::DesktopInput => {
+                            stack.last_mut().unwrap().1 = selected;
+                            stack.last_mut().unwrap().2 = scroll;
+                            let res = run_desktop_input(
+                                &screen,
+                                &window,
+                                &mut frame,
+                                &mut sink,
+                                &mut input,
+                                &mut desktop_hid,
+                                #[cfg(feature = "remote")]
+                                &mut web,
+                            );
+                            was_desktop_live = flipper_ui::desktop::socket_live();
+                            if let Err(why) = res {
+                                dialog = Some(Dialog {
+                                    lines: vec!["Desktop Input".into(), why],
+                                    left: "Back",
+                                    right: "",
+                                    act: DialogAct::None,
+                                });
+                            }
+                            menu_again!();
+                            was_app_panel = true;
+                            drop_pending = true;
+                            last_activity = Instant::now();
+                            window.request_redraw();
+                        }
+                        demo::Act::DesktopLaunch(subcmd) => {
+                            let _ = flipper_ui::desktop::launch_desktop_action(subcmd);
+                            notice = Some((
+                                vec![format!("Sent {} to Desktop", row.label)],
+                                Instant::now() + Duration::from_secs(2),
+                            ));
+                            window.request_redraw();
+                        }
                         demo::Act::Nothing
                         | demo::Act::Airplane
                         | demo::Act::Theme
@@ -8947,6 +9642,11 @@ fn panel(
                         | demo::Act::Rail(_)
                         | demo::Act::UsbGadget
                         | demo::Act::HdmiMode
+                        | demo::Act::DesktopVnc
+                        | demo::Act::DesktopWs
+                        | demo::Act::DesktopLayout
+                        | demo::Act::DesktopAudioSink
+                        | demo::Act::DesktopRes
                         | demo::Act::Stealth
                         | demo::Act::WebKvm
                         | demo::Act::CapUart => {}
@@ -9466,6 +10166,44 @@ fn panel(
         if auto && last_auto.elapsed() >= auto_period {
             selected = (selected + 1).rem_euclid(demo::rows(stack.last().unwrap().0).len() as i32);
             last_auto = Instant::now();
+        }
+
+        if desktop_watch_tick.elapsed() >= Duration::from_millis(1000) {
+            desktop_watch_tick = Instant::now();
+            let now_live = flipper_ui::desktop::socket_live();
+            let now_vnc = flipper_ui::desktop::vnc_mode();
+            if now_live != was_desktop_live || now_vnc != last_vnc_shown {
+                let rising = now_live && !was_desktop_live;
+                was_desktop_live = now_live;
+                last_vnc_shown = now_vnc;
+                link_scroll = apply_idle(&screen, &idle, link_scroll);
+                if screen.get_screen() == Screen::Menu {
+                    demo::apply_menu(&screen, stack.last().unwrap().0, &net_now);
+                }
+                #[cfg(feature = "wayland")]
+                let app_busy = wl_front.is_some();
+                #[cfg(not(feature = "wayland"))]
+                let app_busy = false;
+                if rising
+                    && dialog.is_none()
+                    && !app_busy
+                    && matches!(screen.get_screen(), Screen::Idle | Screen::Menu)
+                {
+                    lcd_asleep = false;
+                    last_activity = Instant::now();
+                    let _ = flipper_ui::leds::cz::wake_backlight();
+                    dialog = Some(Dialog {
+                        lines: vec![
+                            "Kali Desktop is active".into(),
+                            "Use Cardputer as keyboard & mouse?".into(),
+                        ],
+                        left: "Back",
+                        right: "Use Input",
+                        act: DialogAct::EnterDesktopInput,
+                    });
+                }
+                window.request_redraw();
+            }
         }
 
         if lcd_asleep && active_viewers == 0 {

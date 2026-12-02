@@ -45,8 +45,11 @@ export component DetailBody inherits Rectangle {
     in property <length> container_y: root.breadcrumb == ""
         ? FlipperTheme.detail_container_y
         : FlipperTheme.submenu_container_y;
+    property <bool> has_buttons: root.buttons.length >= 5
+        && (root.buttons[0] != "" || root.buttons[1] != "" || root.buttons[2] != ""
+            || root.buttons[3] != "" || root.buttons[4] != "");
     out property <int> visible_rows: root.breadcrumb == ""
-        ? FlipperTheme.detail_visible_rows_bare
+        ? (root.has_buttons ? FlipperTheme.detail_visible_rows_bare : FlipperTheme.detail_visible_rows_full)
         : FlipperTheme.detail_visible_rows;
     // First visible row, for lists longer than the viewport.
     in property <int> offset;

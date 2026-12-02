@@ -297,9 +297,14 @@ pub fn idle_lines(links: &[Link]) -> Vec<IdleLine> {
         let addrs =
             link.v4.iter().map(|a| ("IPv4:", a)).chain(link.v6.iter().map(|a| ("IPv6:", a)));
         for (i, (label, value)) in addrs.enumerate() {
+            let shown_label = match link.name.as_str() {
+                "VNC" => "Login:",
+                "DESKTOP" => "Out:",
+                _ => label,
+            };
             out.push(IdleLine {
                 name: if i == 0 { link.name.clone() } else { String::new() },
-                label,
+                label: shown_label,
                 value: value.clone(),
                 y,
             });
@@ -653,7 +658,7 @@ pub fn ipv4_all(want: &str) -> Vec<String> {
 }
 
 /// Every IPv4 address on the machine, by interface, from one `getifaddrs` walk.
-fn ipv4_by_interface() -> std::collections::HashMap<String, Vec<String>> {
+pub(crate) fn ipv4_by_interface() -> std::collections::HashMap<String, Vec<String>> {
     use std::ffi::CStr;
 
     let mut found: std::collections::HashMap<String, Vec<String>> = Default::default();
