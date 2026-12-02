@@ -212,7 +212,11 @@ To install new apps or remove ones you no longer want, open **`Menu -> Settings 
 
 ### USB-C OTG Gadget & BadUSB (`cz-usb-gadget` / `cz-badusb`)
 
-Connect the USB-C OTG port to a host or target. Composite modes keep `usb0` (`10.55.0.1/24` with point-to-point DHCP `--dhcp-option=3 --dhcp-option=6`) online alongside HID, MTP, or storage:
+To connect CardputerZero to a computer as a USB device (for USB Ethernet `10.55.0.1`, USB VNC, Web KVM, MTP, or BadUSB):
+
+1. Flip the **physical USB switch on the left side** up to **`SLAVE`** (Device mode). *(Flip it back down to **`HOST`** when using USB-A or left-side `USB-C1` peripherals.)*
+2. Plug a **USB data cable** *(not a charge-only cable)* into **`USB-C2` on the right side** (the charging port — it charges the battery and carries USB data at the same time; if you flipped the switch while already plugged in, unplug and replug the cable once).
+3. Enable a gadget mode from **`Menu -> Network -> USB OTG Gadget`** (or CLI below). Composite modes keep `usb0` (`10.55.0.1/24`, handing your computer `10.55.0.2` without touching its Wi-Fi internet) online alongside HID, MTP, or storage:
 
 ```bash
 sudo cz-usb-gadget combo                            # usb0 (10.55.0.1/24) + /dev/hidg0 BadUSB HID
@@ -248,7 +252,9 @@ cz-badusb --menu
 Plug in an HDMI monitor and the Kali tiling desktop starts automatically (and stops cleanly when unplugged so it uses zero RAM when idle). You can also use the full desktop without a monitor over VNC:
 
 - **Use CardputerZero as Keyboard & Mouse**: open **`Menu -> Kali Desktop -> Input (Kbd + Mouse)`** to drive the desktop from the built-in keyboard while seeing workspace, window, CPU/RAM, and shortcut hints on the 1.9" screen. Press **`Ctrl + Opt`** anytime to toggle **Mouse** mode (**`F / Z / X / C`** or Arrows move the cursor, **`Enter` / `Backspace`** click, **`Tab`** locks drag, **`W / S`** scroll), and **hold `Esc`** to return to the 1.9" menu.
-- **Connect over VNC (`:5900`)**: set **`Menu -> Kali Desktop -> Remote VNC (:5900)`** to **`USB`** (`10.55.0.1:5900` over USB-C) or **`LAN`** (`<device-ip>:5900` over Wi-Fi/Ethernet) and sign in with `kali` / `kali`.
+- **Connect over VNC (`:5900`)**:
+  - **Over USB cable (`USB`)**: flip the **left-side USB switch** up to **`SLAVE`**, plug a USB data cable into **`USB-C2` on the right side**, set **`Menu -> Kali Desktop -> Remote VNC (:5900)`** to **`< USB >`** (confirm turning on USB Gadget if prompted), and connect your VNC viewer to **`10.55.0.1:5900`** (`kali` / `kali`).
+  - **Over Wi-Fi / Ethernet (`LAN`)**: set **`Remote VNC (:5900)`** to **`< LAN >`** and connect to **`<device-ip>:5900`** (`kali` / `kali`).
 - **Built-in Tiling Guide**: press **`Fn + H`** (`[HELP]`) or click **`[? Guide]`** in the top bar anytime for a quick interactive guide and shortcut cheat-sheet.
 
 ---
