@@ -201,16 +201,18 @@ component MenuLine inherits Rectangle {
         : 0;
 
     property <bool> has_picture: root.picture.width > 0;
+    property <bool> is_15w: !root.has_picture && root.icon == 15;
+    property <bool> is_15h: !root.has_picture && (root.icon == 15 || root.icon == 20);
 
     if root.icon > 0 || root.has_picture: Image {
         x: FlipperTheme.icon_pad;
-        y: FlipperTheme.icon_pad;
-        width: 14px;
-        height: 14px;
+        y: root.is_15h ? FlipperTheme.icon_pad - 1px : FlipperTheme.icon_pad;
+        width: root.is_15w ? 15px : 14px;
+        height: root.is_15h ? 15px : 14px;
         source-clip-x: 0;
-        source-clip-y: root.frame * 14;
-        source-clip-width: 14;
-        source-clip-height: 14;
+        source-clip-y: root.frame * (root.is_15h ? 15 : 14);
+        source-clip-width: root.is_15w ? 15 : 14;
+        source-clip-height: root.is_15h ? 15 : 14;
         source: root.has_picture ? root.picture
             : root.icon == 1 ? @image-url("../assets/icons/desktop_computer.png")
             : root.icon == 2 ? @image-url("../assets/icons/flipper_os.png")
@@ -219,7 +221,8 @@ component MenuLine inherits Rectangle {
             : root.icon == 5 ? @image-url("../assets/icons/network_animated.png")
             : root.icon == 6 ? @image-url("../assets/icons/testing_animated.png")
             : root.icon == 7 ? @image-url("../assets/icons/settings_animated.png")
-            // Network submenu.
+            : root.icon == 8 ? @image-url("../assets/icons/desktop.png")
+            // Submenu & hardware/system glyphs.
             : root.icon == 9 ? @image-url("../assets/icons/airplane_mode_animated.png")
             : root.icon == 10 ? @image-url("../assets/icons/info_icon.png")
             : root.icon == 11 ? @image-url("../assets/icons/modem_5g.png")
@@ -227,6 +230,14 @@ component MenuLine inherits Rectangle {
             : root.icon == 13 ? @image-url("../assets/icons/ethernet.png")
             // A folder in the Apps list without an icon of its own.
             : root.icon == 14 ? @image-url("../assets/icons/folder.png")
+            : root.icon == 15 ? @image-url("../assets/icons/cpu_15px.png")
+            : root.icon == 16 ? @image-url("../assets/icons/minimal.png")
+            : root.icon == 17 ? @image-url("../assets/icons/router.png")
+            : root.icon == 18 ? @image-url("../assets/icons/sdcard.png")
+            : root.icon == 19 ? @image-url("../assets/icons/no_graphics_14px.png")
+            : root.icon == 20 ? @image-url("../assets/icons/power_usage.png")
+            : root.icon == 21 ? @image-url("../assets/icons/media.png")
+            : root.icon == 22 ? @image-url("../assets/icons/system.png")
             : @image-url("../assets/icons/media.png");
         colorize: root.content;
     }

@@ -386,23 +386,35 @@ mod demo {
         pub rows: &'static [Row],
     }
 
+    /// Menu icon indices wired in `flipper-ui/ui/list.slint`:
+    ///   1: desktop_computer (14x14)    12: wifi (14x14)
+    ///   2: flipper_os (14x14)          13: ethernet (14x14)
+    ///   3: apps_animated (9f)          14: folder (14x14)
+    ///   4: files_animated (10f)        15: cpu_15px (15x15)
+    ///   5: network_animated (10f)      16: minimal / >_ term (14x14)
+    ///   6: testing_animated (9f)       17: router (14x14)
+    ///   7: settings_animated (10f)     18: sdcard (14x14)
+    ///   8: desktop (14x14)             19: no_graphics_14px (14x14)
+    ///   9: airplane_mode_animated(10f) 20: power_usage (14x15)
+    ///  10: info_icon (14x14)           21: media (14x14)
+    ///  11: modem_5g / radio (14x14)    22: system (14x14)
     #[rustfmt::skip]
     pub static KALI: Menu = Menu {
         title: "Kali Arsenal",
         rows: &[
-            Row { label: "Terminal (Zsh)", icon: 1, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/bin/cz-flipper-term", args: &[], check_bin: None } },
+            Row { label: "Terminal (Zsh)", icon: 16, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/bin/cz-flipper-term", args: &[], check_bin: None } },
             Row { label: "USB Arsenal", icon: 13, frames: 1, stat: Stat::UsbGadget, act: Act::HostApp("usb-arsenal") },
             Row { label: "Wi-Fi Recon", icon: 12, frames: 1, stat: Stat::None, act: Act::HostApp("wifi-recon") },
-            Row { label: "Bluetooth & BLE", icon: 5, frames: 10, stat: Stat::Bluetooth, act: Act::HostApp("bt-arsenal") },
-            Row { label: "IR Arsenal", icon: 1, frames: 1, stat: Stat::None, act: Act::HostApp("ir-arsenal") },
-            Row { label: "Net Matrix", icon: 10, frames: 1, stat: Stat::None, act: Act::HostApp("net-matrix") },
-            Row { label: "LAN Recon", icon: 5, frames: 10, stat: Stat::None, act: Act::HostApp("lan-scan") },
+            Row { label: "Bluetooth & BLE", icon: 11, frames: 1, stat: Stat::Bluetooth, act: Act::HostApp("bt-arsenal") },
+            Row { label: "IR Arsenal", icon: 11, frames: 1, stat: Stat::None, act: Act::HostApp("ir-arsenal") },
+            Row { label: "Net Matrix", icon: 5, frames: 10, stat: Stat::None, act: Act::HostApp("net-matrix") },
+            Row { label: "LAN Recon", icon: 17, frames: 1, stat: Stat::None, act: Act::HostApp("lan-scan") },
             Row { label: "Packet Capture", icon: 13, frames: 1, stat: Stat::None, act: Act::HostApp("pkt-sniff") },
-            Row { label: "System Monitor", icon: 10, frames: 1, stat: Stat::None, act: Act::HostApp("sysmon") },
+            Row { label: "System Monitor", icon: 20, frames: 1, stat: Stat::None, act: Act::HostApp("sysmon") },
             Row { label: "Kali QuickMenu", icon: 6, frames: 9, stat: Stat::None, act: Act::FbApp { prog: "/usr/bin/cz-flipper-term", args: &["/usr/local/bin/cz-kali-menu"], check_bin: None } },
-            Row { label: "BadUSB & ISOs", icon: 13, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/bin/cz-flipper-term", args: &["/usr/local/bin/cz-badusb", "--menu"], check_bin: None } },
-            Row { label: "Kali Packages", icon: 3, frames: 9, stat: Stat::None, act: Act::FbApp { prog: "/usr/bin/cz-flipper-term", args: &["/usr/local/bin/cz-kali-pkgs"], check_bin: None } },
-            Row { label: "Term 80x24 (Dense)", icon: 1, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/bin/cz-flipper-term", args: &["--80"], check_bin: None } },
+            Row { label: "BadUSB & ISOs", icon: 18, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/bin/cz-flipper-term", args: &["/usr/local/bin/cz-badusb", "--menu"], check_bin: None } },
+            Row { label: "Kali Packages", icon: 4, frames: 10, stat: Stat::None, act: Act::FbApp { prog: "/usr/bin/cz-flipper-term", args: &["/usr/local/bin/cz-kali-pkgs"], check_bin: None } },
+            Row { label: "Term 80x24 (Dense)", icon: 16, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/bin/cz-flipper-term", args: &["--80"], check_bin: None } },
         ],
     };
 
@@ -410,16 +422,16 @@ mod demo {
     pub static HARDWARE: Menu = Menu {
         title: "Cardputer HW",
         rows: &[
-            Row { label: "Audio Volume", icon: 0, frames: 1, stat: Stat::Audio, act: Act::Audio },
-            Row { label: "LCD Backlight", icon: 0, frames: 1, stat: Stat::Backlight, act: Act::Backlight },
-            Row { label: "LCD Timeout", icon: 0, frames: 1, stat: Stat::LcdTimeout, act: Act::LcdTimeout },
-            Row { label: "USB OTG Gadget", icon: 0, frames: 1, stat: Stat::UsbGadget, act: Act::UsbGadget },
-            Row { label: "HDMI Desktop", icon: 0, frames: 1, stat: Stat::HdmiMode, act: Act::HdmiMode },
-            Row { label: "EXT 5V Rail", icon: 0, frames: 1, stat: Stat::Rail(cz::Rail::Ext5v), act: Act::Rail(cz::Rail::Ext5v) },
-            Row { label: "Grove 5V Out", icon: 0, frames: 1, stat: Stat::Rail(cz::Rail::Grove5v), act: Act::Rail(cz::Rail::Grove5v) },
-            Row { label: "Grove Pin Mode", icon: 0, frames: 1, stat: Stat::Rail(cz::Rail::GroveMode), act: Act::Rail(cz::Rail::GroveMode) },
-            Row { label: "USB-C OTG Mux", icon: 0, frames: 1, stat: Stat::Rail(cz::Rail::UsbMux), act: Act::Rail(cz::Rail::UsbMux) },
-            Row { label: "14P Cap UART", icon: 0, frames: 1, stat: Stat::CapUart, act: Act::CapUart },
+            Row { label: "Audio Volume", icon: 21, frames: 1, stat: Stat::Audio, act: Act::Audio },
+            Row { label: "LCD Backlight", icon: 8, frames: 1, stat: Stat::Backlight, act: Act::Backlight },
+            Row { label: "LCD Timeout", icon: 8, frames: 1, stat: Stat::LcdTimeout, act: Act::LcdTimeout },
+            Row { label: "USB OTG Gadget", icon: 13, frames: 1, stat: Stat::UsbGadget, act: Act::UsbGadget },
+            Row { label: "HDMI Desktop", icon: 1, frames: 1, stat: Stat::HdmiMode, act: Act::HdmiMode },
+            Row { label: "EXT 5V Rail", icon: 20, frames: 1, stat: Stat::Rail(cz::Rail::Ext5v), act: Act::Rail(cz::Rail::Ext5v) },
+            Row { label: "Grove 5V Out", icon: 20, frames: 1, stat: Stat::Rail(cz::Rail::Grove5v), act: Act::Rail(cz::Rail::Grove5v) },
+            Row { label: "Grove Pin Mode", icon: 15, frames: 1, stat: Stat::Rail(cz::Rail::GroveMode), act: Act::Rail(cz::Rail::GroveMode) },
+            Row { label: "USB-C OTG Mux", icon: 13, frames: 1, stat: Stat::Rail(cz::Rail::UsbMux), act: Act::Rail(cz::Rail::UsbMux) },
+            Row { label: "14P Cap UART", icon: 11, frames: 1, stat: Stat::CapUart, act: Act::CapUart },
         ],
     };
 
@@ -427,13 +439,13 @@ mod demo {
     pub static NETWORK: Menu = Menu {
         title: "Network",
         rows: &[
-            Row { label: "Stealth mode", icon: 9, frames: 10, stat: Stat::Stealth, act: Act::Stealth },
-            Row { label: "Web KVM (:8899)", icon: 10, frames: 1, stat: Stat::WebKvm, act: Act::WebKvm },
+            Row { label: "Stealth mode", icon: 19, frames: 1, stat: Stat::Stealth, act: Act::Stealth },
+            Row { label: "Web KVM (:8899)", icon: 1, frames: 1, stat: Stat::WebKvm, act: Act::WebKvm },
             Row { label: "Airplane mode", icon: 9, frames: 10, stat: Stat::Airplane, act: Act::Airplane },
             Row { label: "Wi-Fi", icon: 12, frames: 1, stat: Stat::Wifi, act: Act::Wifi },
-            Row { label: "Bluetooth", icon: 5, frames: 10, stat: Stat::Bluetooth, act: Act::HostApp("bt-arsenal") },
+            Row { label: "Bluetooth", icon: 11, frames: 1, stat: Stat::Bluetooth, act: Act::HostApp("bt-arsenal") },
             Row { label: "Ethernet / OTG", icon: 13, frames: 1, stat: Stat::None, act: Act::Detail(Detail::Ethernet) },
-            Row { label: "Routing info", icon: 10, frames: 1, stat: Stat::None, act: Act::Detail(Detail::Routing) },
+            Row { label: "Routing info", icon: 17, frames: 1, stat: Stat::None, act: Act::Detail(Detail::Routing) },
             Row { label: "USB OTG Gadget", icon: 13, frames: 1, stat: Stat::UsbGadget, act: Act::UsbGadget },
         ],
     };
@@ -442,18 +454,18 @@ mod demo {
     pub static DESKTOP: Menu = Menu {
         title: "Kali Desktop",
         rows: &[
-            Row { label: "Input (Kbd + Mouse)", icon: 0, frames: 1, stat: Stat::None, act: Act::DesktopInput },
-            Row { label: "Desktop info", icon: 0, frames: 1, stat: Stat::None, act: Act::Detail(Detail::Desktop) },
-            Row { label: "Desktop Mode", icon: 0, frames: 1, stat: Stat::HdmiMode, act: Act::HdmiMode },
-            Row { label: "Remote VNC (:5900)", icon: 0, frames: 1, stat: Stat::DesktopVnc, act: Act::DesktopVnc },
-            Row { label: "Workspace", icon: 0, frames: 1, stat: Stat::DesktopWs, act: Act::DesktopWs },
-            Row { label: "Window Layout", icon: 0, frames: 1, stat: Stat::DesktopLayout, act: Act::DesktopLayout },
-            Row { label: "Audio Output", icon: 0, frames: 1, stat: Stat::DesktopAudioSink, act: Act::DesktopAudioSink },
-            Row { label: "Display Mode", icon: 0, frames: 1, stat: Stat::DesktopRes, act: Act::DesktopRes },
-            Row { label: "Open Terminal", icon: 0, frames: 1, stat: Stat::None, act: Act::DesktopLaunch("launch-term") },
-            Row { label: "Open App Menu", icon: 0, frames: 1, stat: Stat::None, act: Act::DesktopLaunch("launch-menu") },
-            Row { label: "Open Web Browser", icon: 0, frames: 1, stat: Stat::None, act: Act::DesktopLaunch("launch-browser") },
-            Row { label: "Tiling Tutorial", icon: 0, frames: 1, stat: Stat::None, act: Act::DesktopLaunch("launch-tutorial") },
+            Row { label: "Input (Kbd + Mouse)", icon: 1, frames: 1, stat: Stat::None, act: Act::DesktopInput },
+            Row { label: "Desktop info", icon: 10, frames: 1, stat: Stat::None, act: Act::Detail(Detail::Desktop) },
+            Row { label: "Desktop Mode", icon: 8, frames: 1, stat: Stat::HdmiMode, act: Act::HdmiMode },
+            Row { label: "Remote VNC (:5900)", icon: 17, frames: 1, stat: Stat::DesktopVnc, act: Act::DesktopVnc },
+            Row { label: "Workspace", icon: 14, frames: 1, stat: Stat::DesktopWs, act: Act::DesktopWs },
+            Row { label: "Window Layout", icon: 8, frames: 1, stat: Stat::DesktopLayout, act: Act::DesktopLayout },
+            Row { label: "Audio Output", icon: 21, frames: 1, stat: Stat::DesktopAudioSink, act: Act::DesktopAudioSink },
+            Row { label: "Display Mode", icon: 8, frames: 1, stat: Stat::DesktopRes, act: Act::DesktopRes },
+            Row { label: "Open Terminal", icon: 16, frames: 1, stat: Stat::None, act: Act::DesktopLaunch("launch-term") },
+            Row { label: "Open App Menu", icon: 3, frames: 9, stat: Stat::None, act: Act::DesktopLaunch("launch-menu") },
+            Row { label: "Open Web Browser", icon: 5, frames: 10, stat: Stat::None, act: Act::DesktopLaunch("launch-browser") },
+            Row { label: "Tiling Tutorial", icon: 10, frames: 1, stat: Stat::None, act: Act::DesktopLaunch("launch-tutorial") },
         ],
     };
 
@@ -475,24 +487,24 @@ mod demo {
     pub static SETTINGS: Menu = Menu {
         title: "Settings",
         rows: &[
-            Row { label: "UI Theme", icon: 0, frames: 1, stat: Stat::Theme, act: Act::Theme },
-            Row { label: "App Scaling", icon: 0, frames: 1, stat: Stat::AppScale, act: Act::AppScale },
-            Row { label: "Update Kali CZ", icon: 0, frames: 1, stat: Stat::None, act: Act::Detail(Detail::Profile) },
-            Row { label: "App Manager", icon: 0, frames: 1, stat: Stat::None, act: Act::Manager },
-            Row { label: "System info", icon: 0, frames: 1, stat: Stat::None, act: Act::Detail(Detail::System) },
-            Row { label: "Battery info", icon: 0, frames: 1, stat: Stat::None, act: Act::Detail(Detail::Battery) },
-            Row { label: "Disk info", icon: 0, frames: 1, stat: Stat::None, act: Act::Detail(Detail::Disk) },
-            Row { label: "Audio Volume", icon: 0, frames: 1, stat: Stat::Audio, act: Act::Audio },
-            Row { label: "LCD Backlight", icon: 0, frames: 1, stat: Stat::Backlight, act: Act::Backlight },
-            Row { label: "LCD Timeout", icon: 0, frames: 1, stat: Stat::LcdTimeout, act: Act::LcdTimeout },
-            Row { label: "Lock Screen", icon: 0, frames: 1, stat: Stat::None, act: Act::LockScreen },
-            Row { label: "Stealth mode", icon: 0, frames: 1, stat: Stat::Stealth, act: Act::Stealth },
-            Row { label: "Web KVM (:8899)", icon: 0, frames: 1, stat: Stat::WebKvm, act: Act::WebKvm },
-            Row { label: "HDMI Desktop", icon: 0, frames: 1, stat: Stat::HdmiMode, act: Act::HdmiMode },
-            Row { label: "USB OTG Gadget", icon: 0, frames: 1, stat: Stat::UsbGadget, act: Act::UsbGadget },
-            Row { label: "Open M5 Launcher", icon: 0, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch", args: &[], check_bin: Some("/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch") } },
-            Row { label: "Reboot", icon: 0, frames: 1, stat: Stat::None, act: Act::Reboot },
-            Row { label: "Shutdown", icon: 0, frames: 1, stat: Stat::None, act: Act::Shutdown },
+            Row { label: "UI Theme", icon: 22, frames: 1, stat: Stat::Theme, act: Act::Theme },
+            Row { label: "App Scaling", icon: 22, frames: 1, stat: Stat::AppScale, act: Act::AppScale },
+            Row { label: "Update Kali CZ", icon: 2, frames: 1, stat: Stat::None, act: Act::Detail(Detail::Profile) },
+            Row { label: "App Manager", icon: 4, frames: 10, stat: Stat::None, act: Act::Manager },
+            Row { label: "System info", icon: 10, frames: 1, stat: Stat::None, act: Act::Detail(Detail::System) },
+            Row { label: "Battery info", icon: 20, frames: 1, stat: Stat::None, act: Act::Detail(Detail::Battery) },
+            Row { label: "Disk info", icon: 18, frames: 1, stat: Stat::None, act: Act::Detail(Detail::Disk) },
+            Row { label: "Audio Volume", icon: 21, frames: 1, stat: Stat::Audio, act: Act::Audio },
+            Row { label: "LCD Backlight", icon: 8, frames: 1, stat: Stat::Backlight, act: Act::Backlight },
+            Row { label: "LCD Timeout", icon: 8, frames: 1, stat: Stat::LcdTimeout, act: Act::LcdTimeout },
+            Row { label: "Lock Screen", icon: 19, frames: 1, stat: Stat::None, act: Act::LockScreen },
+            Row { label: "Stealth mode", icon: 19, frames: 1, stat: Stat::Stealth, act: Act::Stealth },
+            Row { label: "Web KVM (:8899)", icon: 1, frames: 1, stat: Stat::WebKvm, act: Act::WebKvm },
+            Row { label: "HDMI Desktop", icon: 8, frames: 1, stat: Stat::HdmiMode, act: Act::HdmiMode },
+            Row { label: "USB OTG Gadget", icon: 13, frames: 1, stat: Stat::UsbGadget, act: Act::UsbGadget },
+            Row { label: "Open M5 Launcher", icon: 2, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch", args: &[], check_bin: Some("/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch") } },
+            Row { label: "Reboot", icon: 20, frames: 1, stat: Stat::None, act: Act::Reboot },
+            Row { label: "Shutdown", icon: 20, frames: 1, stat: Stat::None, act: Act::Shutdown },
         ],
     };
 
@@ -502,11 +514,11 @@ mod demo {
         title: "",
         rows: &[
             Row { label: "Kali Arsenal", icon: 6, frames: 9, stat: Stat::None, act: Act::Sub(&KALI) },
-            Row { label: "Kali Desktop", icon: 10, frames: 1, stat: Stat::DesktopMain, act: Act::Sub(&DESKTOP) },
-            Row { label: "Cardputer HW", icon: 1, frames: 1, stat: Stat::None, act: Act::Sub(&HARDWARE) },
+            Row { label: "Kali Desktop", icon: 8, frames: 1, stat: Stat::DesktopMain, act: Act::Sub(&DESKTOP) },
+            Row { label: "Cardputer HW", icon: 15, frames: 1, stat: Stat::None, act: Act::Sub(&HARDWARE) },
             Row { label: "Network", icon: 5, frames: 10, stat: Stat::None, act: Act::Sub(&NETWORK) },
             Row { label: "Apps", icon: 3, frames: 9, stat: Stat::None, act: Act::Apps },
-            Row { label: "M5 Launcher", icon: 3, frames: 9, stat: Stat::None, act: Act::FbApp { prog: "/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch", args: &[], check_bin: Some("/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch") } },
+            Row { label: "M5 Launcher", icon: 2, frames: 1, stat: Stat::None, act: Act::FbApp { prog: "/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch", args: &[], check_bin: Some("/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch") } },
             Row { label: "Settings", icon: 7, frames: 10, stat: Stat::None, act: Act::Sub(&SETTINGS) },
         ],
     };
