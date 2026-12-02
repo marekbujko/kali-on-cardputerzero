@@ -125,7 +125,7 @@ CZ_IMAGE_EPOCH="1"
 CZ_KERNEL_ABI="${DEPLOY_KABI}"
 CZREL
 
-for s in cz-kali-menu cz-kali-pkgs cz-usb-gadget cz-flipper-gadget cz-badusb cz-ui-mode cz-hw-status cz-hdmi-hotplug cz-desktop-session cz-desktop-ctl cz-desktop-bar cz-tiling-tutorial gen-kali-wallpaper.py cz-stealth cz-ota cz-cap-uart; do
+for s in cz-kali-menu cz-kali-pkgs cz-usb-gadget cz-flipper-gadget cz-badusb cz-ui-mode cz-hw-status cz-hdmi-hotplug cz-desktop-session cz-desktop-ctl cz-desktop-bar cz-desktop-deps cz-tiling-tutorial gen-kali-wallpaper.py cz-stealth cz-ota cz-cap-uart; do
     cp -a "$REPO_ROOT/scripts/$s" "$TMP_BUNDLE/usr/local/bin/$s"
 done
 
@@ -138,9 +138,12 @@ cp -a "$REPO_ROOT/overlays/desktop/cz-tiling-tutorial.desktop" "$TMP_BUNDLE/usr/
 cp -a "$REPO_ROOT/overlays/systemd/czctl.service" "$TMP_BUNDLE/etc/systemd/system/czctl.service"
 cp -a "$REPO_ROOT/overlays/systemd/cz-desktop.service" "$TMP_BUNDLE/etc/systemd/system/cz-desktop.service"
 cp -a "$REPO_ROOT/overlays/systemd/cz-desktop-vnc.service" "$TMP_BUNDLE/etc/systemd/system/cz-desktop-vnc.service"
+cp -a "$REPO_ROOT/overlays/systemd/cz-desktop-deps.service" "$TMP_BUNDLE/etc/systemd/system/cz-desktop-deps.service"
+cp -a "$REPO_ROOT/overlays/systemd/cz-hdmi-hotplug.service" "$TMP_BUNDLE/etc/systemd/system/cz-hdmi-hotplug.service"
 cp -a "$REPO_ROOT/overlays/systemd/cz-stealth.service" "$TMP_BUNDLE/etc/systemd/system/cz-stealth.service"
 cp -a "$REPO_ROOT/overlays/systemd/cz-ui-ensure.service" "$TMP_BUNDLE/etc/systemd/system/cz-ui-ensure.service"
 cp -a "$REPO_ROOT/overlays/systemd/72-seat-cardputer-czctl.rules" "$TMP_BUNDLE/etc/udev/rules.d/72-seat-cardputer-czctl.rules"
+cp -a "$REPO_ROOT/overlays/systemd/91-cz-hdmi-hotplug.rules" "$TMP_BUNDLE/etc/udev/rules.d/91-cz-hdmi-hotplug.rules"
 
 mkdir -p "$TMP_BUNDLE/camera-debs/runtime"
 cp -a "$CAM_CACHE_DIR/"*.deb "$TMP_BUNDLE/camera-debs/runtime/"

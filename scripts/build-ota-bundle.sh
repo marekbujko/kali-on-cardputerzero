@@ -78,6 +78,72 @@ CAMERA_APP_DEB="$REPO_ROOT/cache/apps/active/$WANT_CAM_DEB"
 [[ -f "$CAMERA_APP_DEB" ]] || CAMERA_APP_DEB="$REPO_ROOT/cache/apps/locked/$WANT_CAM_DEB"
 [[ -f "$CAMERA_APP_DEB" ]] || { echo "ERROR: Camera app .deb ($WANT_CAM_DEB) missing in cache/apps" >&2; exit 1; }
 
+DESKTOP_OTA_CACHE="$REPO_ROOT/cache/desktop-ota"
+mkdir -p "$DESKTOP_OTA_CACHE"
+need_desktop_debs=0
+for dpkg_name in seatd swaybg grim wl-clipboard earlyoom; do
+    compgen -G "$DESKTOP_OTA_CACHE/${dpkg_name}_*.deb" >/dev/null || need_desktop_debs=1
+done
+if (( need_desktop_debs )); then
+    echo "[+] Resolving offline Sway core transition .debs into $DESKTOP_OTA_CACHE ..."
+    python3 - "$DESKTOP_OTA_CACHE" <<'PY'
+import gzip
+import hashlib
+import os
+import sys
+import urllib.request
+
+out_dir = sys.argv[1]
+want = {"seatd", "swaybg", "grim", "wl-clipboard", "earlyoom"}
+mirror = "https://http.kali.org/kali"
+idx_url = f"{mirror}/dists/kali-rolling/main/binary-arm64/Packages.gz"
+
+found = {}
+req = urllib.request.Request(idx_url, headers={"User-Agent": "cz-ota-builder/1.0"})
+with urllib.request.urlopen(req, timeout=45) as resp:
+    with gzip.GzipFile(fileobj=resp) as gz:
+        pkg = fname = sha = ""
+        for raw in gz:
+            line = raw.decode("utf-8", "replace").rstrip("\r\n")
+            if not line:
+                if pkg in want and fname and sha:
+                    found[pkg] = (fname, sha)
+                    if len(found) == len(want):
+                        break
+                pkg = fname = sha = ""
+            elif line.startswith("Package: "):
+                pkg = line[9:].strip()
+            elif line.startswith("Filename: "):
+                fname = line[10:].strip()
+            elif line.startswith("SHA256: "):
+                sha = line[8:].strip()
+        if pkg in want and fname and sha and pkg not in found:
+            found[pkg] = (fname, sha)
+
+missing = sorted(want - set(found))
+if missing:
+    raise SystemExit(f"ERROR: Could not locate packages in Kali arm64 index: {missing}")
+
+for pkg, (rel_url, exp_sha) in sorted(found.items()):
+    dest = os.path.join(out_dir, os.path.basename(rel_url))
+    if os.path.isfile(dest):
+        got = hashlib.sha256(open(dest, "rb").read()).hexdigest()
+        if got.lower() == exp_sha.lower():
+            continue
+    dreq = urllib.request.Request(f"{mirror}/{rel_url}", headers={"User-Agent": "cz-ota-builder/1.0"})
+    with urllib.request.urlopen(dreq, timeout=45) as dresp:
+        data = dresp.read()
+    got = hashlib.sha256(data).hexdigest()
+    if got.lower() != exp_sha.lower():
+        raise SystemExit(f"ERROR: SHA256 mismatch for {pkg}: {got} != {exp_sha}")
+    for old in os.listdir(out_dir):
+        if old.startswith(f"{pkg}_") and old.endswith(".deb"):
+            os.unlink(os.path.join(out_dir, old))
+    with open(dest, "wb") as f:
+        f.write(data)
+PY
+fi
+
 HOST_ARCH="$(uname -m)"
 CC_ARM="gcc"
 STRIP_ARM="strip"
@@ -100,7 +166,7 @@ mkdir -p "$PAYLOAD/usr/bin" \
          "$PAYLOAD/usr/share/czctl/assets" \
          "$PAYLOAD/usr/share/czctl/apps" \
          "$PAYLOAD/usr/share/czctl/payloads" \
-         "$PAYLOAD/usr/share/czctl/ota-tools" \
+         "$PAYLOAD/usr/share/czctl/ota-tools/desktop-debs" \
          "$PAYLOAD/etc/czctl/desktop" \
          "$PAYLOAD/etc/default" \
          "$PAYLOAD/etc/umtprd" \
@@ -136,8 +202,13 @@ ln -sfn cz-term "$PAYLOAD/usr/bin/cz-flipper-term"
 
 for s in cz-kali-menu cz-kali-pkgs cz-usb-gadget cz-flipper-gadget cz-badusb \
          cz-ui-mode cz-hw-status cz-hdmi-hotplug cz-desktop-session cz-desktop-ctl \
-         cz-desktop-bar cz-tiling-tutorial gen-kali-wallpaper.py cz-stealth cz-ota cz-cap-uart; do
+         cz-desktop-bar cz-desktop-deps cz-tiling-tutorial gen-kali-wallpaper.py \
+         cz-stealth cz-ota cz-cap-uart; do
     install -m 755 "$REPO_ROOT/scripts/$s" "$PAYLOAD/usr/local/bin/$s"
+done
+
+for ddeb in "$DESKTOP_OTA_CACHE/"*.deb; do
+    [[ -f "$ddeb" ]] && install -m 644 "$ddeb" "$PAYLOAD/usr/share/czctl/ota-tools/desktop-debs/$(basename "$ddeb")"
 done
 
 install -m 644 "$REPO_ROOT/overlays/desktop/sway-config" "$PAYLOAD/etc/czctl/desktop/sway-config"
@@ -329,13 +400,48 @@ if [[ -d /usr/share/APPLaunch && -f /usr/share/czctl/ota-tools/configure-kali-la
     id kali >/dev/null 2>&1 && chown -R kali:kali /home/kali/.config 2>/dev/null || true
 fi
 
-install -d -m 755 /etc/systemd/system/graphical.target.wants
+install -d -m 755 /etc/systemd/system/graphical.target.wants /etc/systemd/system/multi-user.target.wants
 ln -sfn /etc/systemd/system/czctl.service /etc/systemd/system/multi-user.target.wants/czctl.service
 ln -sfn /etc/systemd/system/czctl.service /etc/systemd/system/graphical.target.wants/czctl.service
 [[ -f /etc/systemd/system/cz-desktop.service ]] && \
     ln -sfn /etc/systemd/system/cz-desktop.service /etc/systemd/system/graphical.target.wants/cz-desktop.service
+[[ -f /etc/systemd/system/cz-desktop-deps.service ]] && \
+    ln -sfn /etc/systemd/system/cz-desktop-deps.service /etc/systemd/system/multi-user.target.wants/cz-desktop-deps.service
+
+# Install bundled zero-churn core Sway packages (`seatd`, `swaybg`, `grim`, `wl-clipboard`, `earlyoom`)
+# immediately offline if upgrading from an earlier LXDE image
+if [[ -d /usr/share/czctl/ota-tools/desktop-debs ]]; then
+    need_offline_debs=()
+    for ddeb in /usr/share/czctl/ota-tools/desktop-debs/*.deb; do
+        [[ -f "$ddeb" ]] || continue
+        pkgname="$(dpkg-deb -f "$ddeb" Package 2>/dev/null || true)"
+        if [[ -n "$pkgname" ]] && ! dpkg-query -W -f='${Status}' "$pkgname" 2>/dev/null | grep -qx 'install ok installed'; then
+            need_offline_debs+=("$ddeb")
+        fi
+    done
+    if (( ${#need_offline_debs[@]} > 0 )); then
+        DEBIAN_FRONTEND=noninteractive dpkg -i --force-confold "${need_offline_debs[@]}" >/dev/null 2>&1 || true
+    fi
+fi
+
+# Retire LightDM + display-manager symlink + legacy LXDE/Xorg configs so LightDM never steals HDMI on boot
 systemctl stop lightdm.service 2>/dev/null || true
 systemctl disable lightdm.service 2>/dev/null || true
+rm -f /etc/systemd/system/display-manager.service \
+      /etc/systemd/system/graphical.target.wants/lightdm.service \
+      /etc/X11/xorg.conf.d/40-cardputerzero-no-grab.conf \
+      /etc/X11/xorg.conf.d/98-vc4-no-glamor.conf \
+      /etc/lightdm/lightdm.conf.d/lightdm-autologin-greeter.conf
+rm -rf /etc/systemd/system/lightdm.service.d
+if [[ -f /home/kali/.xsession ]] && grep -qx 'exec startlxde' /home/kali/.xsession 2>/dev/null; then
+    rm -f /home/kali/.xsession
+fi
+if [[ -f /etc/skel/.xsession ]] && grep -qx 'exec startlxde' /etc/skel/.xsession 2>/dev/null; then
+    rm -f /etc/skel/.xsession
+fi
+
+udevadm control --reload-rules 2>/dev/null || true
+systemctl daemon-reload 2>/dev/null || true
 [[ -f /lib/systemd/system/seatd.service || -f /usr/lib/systemd/system/seatd.service ]] && \
     systemctl enable --now seatd.service >/dev/null 2>&1 || true
 [[ -f /lib/systemd/system/earlyoom.service || -f /usr/lib/systemd/system/earlyoom.service ]] && \
@@ -343,6 +449,8 @@ systemctl disable lightdm.service 2>/dev/null || true
 [[ -x /usr/local/bin/gen-kali-wallpaper.py ]] && \
     /usr/local/bin/gen-kali-wallpaper.py >/dev/null 2>&1 || true
 [[ -x /usr/local/bin/cz-ui-mode ]] && /usr/local/bin/cz-ui-mode sanitize >/dev/null 2>&1 || true
+systemctl --no-block start cz-hdmi-hotplug.service 2>/dev/null || true
+systemctl --no-block start cz-desktop-deps.service 2>/dev/null || true
 sysctl --system >/dev/null 2>&1 || sysctl -qw "net.ipv4.ping_group_range=0 2147483647" 2>/dev/null || true
 if [[ -x /usr/bin/ping ]] && command -v setcap >/dev/null 2>&1; then
     setcap cap_net_raw+ep /usr/bin/ping 2>/dev/null || true
@@ -354,9 +462,12 @@ install -m 644 "$REPO_ROOT/overlays/etc/umtprd/umtprd.conf" "$PAYLOAD/etc/umtprd
 install -m 644 "$REPO_ROOT/overlays/systemd/czctl.service" "$PAYLOAD/etc/systemd/system/czctl.service"
 install -m 644 "$REPO_ROOT/overlays/systemd/cz-desktop.service" "$PAYLOAD/etc/systemd/system/cz-desktop.service"
 install -m 644 "$REPO_ROOT/overlays/systemd/cz-desktop-vnc.service" "$PAYLOAD/etc/systemd/system/cz-desktop-vnc.service"
+install -m 644 "$REPO_ROOT/overlays/systemd/cz-desktop-deps.service" "$PAYLOAD/etc/systemd/system/cz-desktop-deps.service"
+install -m 644 "$REPO_ROOT/overlays/systemd/cz-hdmi-hotplug.service" "$PAYLOAD/etc/systemd/system/cz-hdmi-hotplug.service"
 install -m 644 "$REPO_ROOT/overlays/systemd/cz-stealth.service" "$PAYLOAD/etc/systemd/system/cz-stealth.service"
 install -m 644 "$REPO_ROOT/overlays/systemd/cz-ui-ensure.service" "$PAYLOAD/etc/systemd/system/cz-ui-ensure.service"
 install -m 644 "$REPO_ROOT/overlays/systemd/72-seat-cardputer-czctl.rules" "$PAYLOAD/etc/udev/rules.d/72-seat-cardputer-czctl.rules"
+install -m 644 "$REPO_ROOT/overlays/systemd/91-cz-hdmi-hotplug.rules" "$PAYLOAD/etc/udev/rules.d/91-cz-hdmi-hotplug.rules"
 
 cat > "$PAYLOAD/etc/udev/rules.d/70-cardputerzero-peripherals.rules" <<'EOF'
 # Allow kali user (video/i2c/plugdev/netdev/input) to use IR TX/RX, hardware RTC, USB HID gadgets, rfkill, and uinput

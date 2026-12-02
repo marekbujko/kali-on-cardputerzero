@@ -326,6 +326,9 @@ restore_rollback_files() {
         atomic_install_tree "$rstage" "$rstage/FILELIST.present"
     fi
     if [[ -f "$rstage/NEWLY_ADDED.list" ]]; then
+        if grep -q '^etc/systemd/system/cz-desktop\.service$' "$rstage/NEWLY_ADDED.list" 2>/dev/null; then
+            systemctl stop cz-desktop-vnc.service cz-desktop.service cz-desktop-deps.service 2>/dev/null || true
+        fi
         while IFS= read -r added_rel; do
             [[ -n "$added_rel" ]] || continue
             rm -f "/${added_rel#/}" 2>/dev/null || true
@@ -340,6 +343,11 @@ restore_rollback_files() {
     rm -rf "$rstage" "$ROLLBACK_DIR/prev.tar.gz" "$ROLLBACK_DIR/prev.cz-release" "$ROLLBACK_DIR/prev.installed.list"
     udevadm control --reload-rules 2>/dev/null || true
     systemctl daemon-reload 2>/dev/null || true
+    # If rolling back to a pre-Sway release that used LightDM on-demand drop-in, restore display-manager link
+    if [[ ! -f /etc/systemd/system/cz-desktop.service && -f /etc/systemd/system/lightdm.service.d/hdmi-on-demand.conf && -f /lib/systemd/system/lightdm.service ]]; then
+        ln -sfn /lib/systemd/system/lightdm.service /etc/systemd/system/display-manager.service
+        systemctl enable lightdm.service 2>/dev/null || true
+    fi
     [[ -x /usr/local/bin/cz-stealth ]] && /usr/local/bin/cz-stealth apply >/dev/null 2>&1 || true
 }
 

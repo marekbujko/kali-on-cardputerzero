@@ -917,12 +917,21 @@ for pkg in firmware-brcm80211 firmware-nexmon kali-linux-firmware; do
     fi
 done
 
+mkdir -p /var/cache/cz-desktop-ota
+for dp in seatd swaybg grim wl-clipboard earlyoom; do
+    cp -f /var/cache/apt/archives/${dp}_*.deb /var/cache/cz-desktop-ota/ 2>/dev/null || true
+done
+
 apt-get clean
 CHROOT
 
+    mkdir -p "$CACHE_DIR/desktop-ota" "$MNT_ROOT/var/lib/cz-ota"
+    cp -f "$MNT_ROOT/var/cache/cz-desktop-ota/"*.deb "$CACHE_DIR/desktop-ota/" 2>/dev/null || true
+    rm -rf "$MNT_ROOT/var/cache/cz-desktop-ota"
+    touch "$MNT_ROOT/var/lib/cz-ota/sway-desktop-deps.ok"
     mkdir -p "$MNT_ROOT$(dirname "$PACKAGES_STAMP")"
     echo "1" > "$MNT_ROOT$PACKAGES_STAMP"
-    ok "Kali packages, LXDE, PipeWire, and 88XXau USB Wi-Fi driver installed"
+    ok "Kali packages, Sway desktop, PipeWire, and 88XXau USB Wi-Fi driver installed"
 }
 
 # ─── Stage 07: Install APPLaunch, Official Hardware Apps & Camera ────────────
@@ -1201,6 +1210,7 @@ stage_launcher() {
     install -m 755 "$SCRIPT_DIR/scripts/cz-desktop-session" "$MNT_ROOT/usr/local/bin/cz-desktop-session"
     install -m 755 "$SCRIPT_DIR/scripts/cz-desktop-ctl"    "$MNT_ROOT/usr/local/bin/cz-desktop-ctl"
     install -m 755 "$SCRIPT_DIR/scripts/cz-desktop-bar"    "$MNT_ROOT/usr/local/bin/cz-desktop-bar"
+    install -m 755 "$SCRIPT_DIR/scripts/cz-desktop-deps"   "$MNT_ROOT/usr/local/bin/cz-desktop-deps"
     install -m 755 "$SCRIPT_DIR/scripts/cz-tiling-tutorial" "$MNT_ROOT/usr/local/bin/cz-tiling-tutorial"
     install -m 755 "$SCRIPT_DIR/scripts/gen-kali-wallpaper.py" "$MNT_ROOT/usr/local/bin/gen-kali-wallpaper.py"
     install -m 755 "$SCRIPT_DIR/scripts/cz-stealth"        "$MNT_ROOT/usr/local/bin/cz-stealth"
@@ -1285,10 +1295,12 @@ DOCEOF
     install -m 644 "$SCRIPT_DIR/overlays/systemd/czctl.service" "$MNT_ROOT/etc/systemd/system/czctl.service"
     install -m 644 "$SCRIPT_DIR/overlays/systemd/cz-desktop.service" "$MNT_ROOT/etc/systemd/system/cz-desktop.service"
     install -m 644 "$SCRIPT_DIR/overlays/systemd/cz-desktop-vnc.service" "$MNT_ROOT/etc/systemd/system/cz-desktop-vnc.service"
+    install -m 644 "$SCRIPT_DIR/overlays/systemd/cz-desktop-deps.service" "$MNT_ROOT/etc/systemd/system/cz-desktop-deps.service"
     install -m 644 "$SCRIPT_DIR/overlays/systemd/cz-stealth.service" "$MNT_ROOT/etc/systemd/system/cz-stealth.service"
     install -m 644 "$SCRIPT_DIR/overlays/systemd/cz-ui-ensure.service" "$MNT_ROOT/etc/systemd/system/cz-ui-ensure.service"
     ln -sfn /etc/systemd/system/czctl.service "$MNT_ROOT/etc/systemd/system/flipctl.service"
     ln -sfn /etc/systemd/system/cz-desktop.service "$MNT_ROOT/etc/systemd/system/graphical.target.wants/cz-desktop.service"
+    ln -sfn /etc/systemd/system/cz-desktop-deps.service "$MNT_ROOT/etc/systemd/system/multi-user.target.wants/cz-desktop-deps.service"
     ln -sfn /etc/systemd/system/cz-stealth.service "$MNT_ROOT/etc/systemd/system/multi-user.target.wants/cz-stealth.service"
     ln -sfn /etc/systemd/system/cz-ui-ensure.service "$MNT_ROOT/etc/systemd/system/multi-user.target.wants/cz-ui-ensure.service"
     cat > "$MNT_ROOT/etc/default/cz-stealth" <<'EOF'
@@ -1563,19 +1575,8 @@ EOF
 HDMI_DESKTOP_MODE=auto
 HDMI_UNPLUG_DELAY=5
 EOF
-    cat > "$MNT_ROOT/etc/systemd/system/cz-hdmi-hotplug.service" <<'EOF'
-[Unit]
-Description=CardputerZero On-Demand HDMI Desktop Hotplug Handler
-After=systemd-user-sessions.service multi-user.target
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/bin/cz-hdmi-hotplug sync
-EOF
-    cat > "$MNT_ROOT/etc/udev/rules.d/91-cz-hdmi-hotplug.rules" <<'EOF'
-ACTION=="add", SUBSYSTEM=="drm", KERNEL=="card[0-9]*-HDMI-A-*", RUN+="/usr/bin/systemctl --no-block start cz-hdmi-hotplug.service"
-ACTION=="change", SUBSYSTEM=="drm", KERNEL=="card[0-9]*", ENV{ID_PATH}!="platform-3f204000.spi-cs-0", RUN+="/usr/bin/systemctl --no-block start cz-hdmi-hotplug.service"
-EOF
+    install -m 644 "$SCRIPT_DIR/overlays/systemd/cz-hdmi-hotplug.service" "$MNT_ROOT/etc/systemd/system/cz-hdmi-hotplug.service"
+    install -m 644 "$SCRIPT_DIR/overlays/systemd/91-cz-hdmi-hotplug.rules" "$MNT_ROOT/etc/udev/rules.d/91-cz-hdmi-hotplug.rules"
 
     # 4. Glycin Sandbox Bypass & Thumbnailer Diversion + 512MB RAM Diet
     install -d "$MNT_ROOT/etc/environment.d" "$MNT_ROOT/etc/profile.d"
@@ -2109,7 +2110,7 @@ CHROOT
     vcheck "grep -qx 'uinput' '$MNT_ROOT/etc/modules-load.d/cardputerzero.conf' && grep -q 'KERNEL==\"uinput\"' '$MNT_ROOT/etc/udev/rules.d/70-cardputerzero-peripherals.rules'" "Missing uinput autoload or udev rule"
     vcheck "dpkg_installed sway && dpkg_installed foot && dpkg_installed fuzzel && dpkg_installed xwayland && dpkg_installed wayvnc && dpkg_installed seatd && dpkg_installed earlyoom && dpkg_installed umtp-responder && dpkg_installed usbip && dpkg_installed fuse3 && dpkg_installed iperf3 && dpkg_installed zstd" "Missing sway/foot/fuzzel/xwayland/wayvnc/seatd/earlyoom/umtp-responder/usbip/fuse3/iperf3/zstd"
     vcheck "dpkg_installed python3-requests && dpkg_installed kali-tweaks" "Missing python3-requests or kali-tweaks"
-    for kbin in cz-sysmon cz-term cz-term80 cz-kali-menu cz-kali-pkgs cz-usb-gadget cz-flipper-gadget cz-badusb cz-ui-mode cz-hw-status cz-hdmi-hotplug cz-desktop-session cz-desktop-ctl cz-desktop-bar cz-tiling-tutorial gen-kali-wallpaper.py cz-stealth cz-ota cz-cap-uart monstart monstop; do
+    for kbin in cz-sysmon cz-term cz-term80 cz-kali-menu cz-kali-pkgs cz-usb-gadget cz-flipper-gadget cz-badusb cz-ui-mode cz-hw-status cz-hdmi-hotplug cz-desktop-session cz-desktop-ctl cz-desktop-bar cz-desktop-deps cz-tiling-tutorial gen-kali-wallpaper.py cz-stealth cz-ota cz-cap-uart monstart monstop; do
         vcheck "[[ -x '$MNT_ROOT/usr/local/bin/$kbin' ]]" "Missing helper binary/script: /usr/local/bin/$kbin"
     done
     for leg_dt in kali-wifi.desktop kali-term80.desktop kali-zsh.desktop kali-menu.desktop kali-btop.desktop kali-lanscan.desktop kali-pktsniff.desktop kali-usbgadget.desktop kali-pkgs.desktop; do
