@@ -96,10 +96,13 @@ CSRC="$STAGE_TMP/c-src"
 mkdir -p "$PAYLOAD/usr/bin" \
          "$PAYLOAD/usr/local/bin" \
          "$PAYLOAD/usr/lib/cz-kali" \
+         "$PAYLOAD/usr/share/applications" \
          "$PAYLOAD/usr/share/czctl/assets" \
          "$PAYLOAD/usr/share/czctl/apps" \
          "$PAYLOAD/usr/share/czctl/payloads" \
          "$PAYLOAD/usr/share/czctl/ota-tools" \
+         "$PAYLOAD/etc/czctl/desktop" \
+         "$PAYLOAD/etc/default" \
          "$PAYLOAD/etc/umtprd" \
          "$PAYLOAD/etc/systemd/system" \
          "$PAYLOAD/etc/udev/rules.d" \
@@ -132,9 +135,19 @@ ln -sfn czctl "$PAYLOAD/usr/bin/flipctl"
 ln -sfn cz-term "$PAYLOAD/usr/bin/cz-flipper-term"
 
 for s in cz-kali-menu cz-kali-pkgs cz-usb-gadget cz-flipper-gadget cz-badusb \
-         cz-ui-mode cz-hw-status cz-hdmi-hotplug cz-stealth cz-ota cz-cap-uart; do
+         cz-ui-mode cz-hw-status cz-hdmi-hotplug cz-desktop-session cz-desktop-ctl \
+         cz-desktop-bar cz-tiling-tutorial gen-kali-wallpaper.py cz-stealth cz-ota cz-cap-uart; do
     install -m 755 "$REPO_ROOT/scripts/$s" "$PAYLOAD/usr/local/bin/$s"
 done
+
+install -m 644 "$REPO_ROOT/overlays/desktop/sway-config" "$PAYLOAD/etc/czctl/desktop/sway-config"
+install -m 644 "$REPO_ROOT/overlays/desktop/foot.ini" "$PAYLOAD/etc/czctl/desktop/foot.ini"
+install -m 644 "$REPO_ROOT/overlays/desktop/fuzzel.ini" "$PAYLOAD/etc/czctl/desktop/fuzzel.ini"
+install -m 644 "$REPO_ROOT/overlays/desktop/earlyoom.default" "$PAYLOAD/etc/default/earlyoom"
+install -m 644 "$REPO_ROOT/overlays/desktop/cz-tiling-tutorial.desktop" "$PAYLOAD/usr/share/applications/cz-tiling-tutorial.desktop"
+python3 "$REPO_ROOT/scripts/gen-kali-wallpaper.py" \
+    "$PAYLOAD/usr/share/czctl/assets/kali-sway-wallpaper.png" \
+    "$PAYLOAD/usr/share/czctl/assets/startpage.html"
 
 cp -a "$PREBUILT_DIR/share/czctl/assets/remote" "$PAYLOAD/usr/share/czctl/assets/remote"
 cp -a "$REPO_ROOT/overlays/apps/." "$PAYLOAD/usr/share/czctl/apps/"
@@ -319,6 +332,16 @@ fi
 install -d -m 755 /etc/systemd/system/graphical.target.wants
 ln -sfn /etc/systemd/system/czctl.service /etc/systemd/system/multi-user.target.wants/czctl.service
 ln -sfn /etc/systemd/system/czctl.service /etc/systemd/system/graphical.target.wants/czctl.service
+[[ -f /etc/systemd/system/cz-desktop.service ]] && \
+    ln -sfn /etc/systemd/system/cz-desktop.service /etc/systemd/system/graphical.target.wants/cz-desktop.service
+systemctl stop lightdm.service 2>/dev/null || true
+systemctl disable lightdm.service 2>/dev/null || true
+[[ -f /lib/systemd/system/seatd.service || -f /usr/lib/systemd/system/seatd.service ]] && \
+    systemctl enable --now seatd.service >/dev/null 2>&1 || true
+[[ -f /lib/systemd/system/earlyoom.service || -f /usr/lib/systemd/system/earlyoom.service ]] && \
+    systemctl enable --now earlyoom.service >/dev/null 2>&1 || true
+[[ -x /usr/local/bin/gen-kali-wallpaper.py ]] && \
+    /usr/local/bin/gen-kali-wallpaper.py >/dev/null 2>&1 || true
 [[ -x /usr/local/bin/cz-ui-mode ]] && /usr/local/bin/cz-ui-mode sanitize >/dev/null 2>&1 || true
 sysctl --system >/dev/null 2>&1 || sysctl -qw "net.ipv4.ping_group_range=0 2147483647" 2>/dev/null || true
 if [[ -x /usr/bin/ping ]] && command -v setcap >/dev/null 2>&1; then
@@ -329,6 +352,8 @@ chmod 755 "$PAYLOAD/usr/share/czctl/ota-tools/postinstall.sh"
 
 install -m 644 "$REPO_ROOT/overlays/etc/umtprd/umtprd.conf" "$PAYLOAD/etc/umtprd/umtprd.conf"
 install -m 644 "$REPO_ROOT/overlays/systemd/czctl.service" "$PAYLOAD/etc/systemd/system/czctl.service"
+install -m 644 "$REPO_ROOT/overlays/systemd/cz-desktop.service" "$PAYLOAD/etc/systemd/system/cz-desktop.service"
+install -m 644 "$REPO_ROOT/overlays/systemd/cz-desktop-vnc.service" "$PAYLOAD/etc/systemd/system/cz-desktop-vnc.service"
 install -m 644 "$REPO_ROOT/overlays/systemd/cz-stealth.service" "$PAYLOAD/etc/systemd/system/cz-stealth.service"
 install -m 644 "$REPO_ROOT/overlays/systemd/cz-ui-ensure.service" "$PAYLOAD/etc/systemd/system/cz-ui-ensure.service"
 install -m 644 "$REPO_ROOT/overlays/systemd/72-seat-cardputer-czctl.rules" "$PAYLOAD/etc/udev/rules.d/72-seat-cardputer-czctl.rules"

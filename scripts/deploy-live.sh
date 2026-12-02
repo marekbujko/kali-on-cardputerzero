@@ -76,9 +76,12 @@ trap 'rm -rf "$TMP_BUNDLE"' EXIT
 mkdir -p "$TMP_BUNDLE/c-src" \
          "$TMP_BUNDLE/usr/bin" \
          "$TMP_BUNDLE/usr/local/bin" \
+         "$TMP_BUNDLE/usr/share/applications" \
          "$TMP_BUNDLE/usr/share/czctl/assets" \
          "$TMP_BUNDLE/usr/share/czctl/apps" \
          "$TMP_BUNDLE/usr/share/czctl/payloads" \
+         "$TMP_BUNDLE/etc/czctl/desktop" \
+         "$TMP_BUNDLE/etc/default" \
          "$TMP_BUNDLE/etc/umtprd" \
          "$TMP_BUNDLE/etc/systemd/system" \
          "$TMP_BUNDLE/etc/udev/rules.d" \
@@ -122,11 +125,19 @@ CZ_IMAGE_EPOCH="1"
 CZ_KERNEL_ABI="${DEPLOY_KABI}"
 CZREL
 
-for s in cz-kali-menu cz-kali-pkgs cz-usb-gadget cz-flipper-gadget cz-badusb cz-ui-mode cz-hw-status cz-hdmi-hotplug cz-stealth cz-ota cz-cap-uart; do
+for s in cz-kali-menu cz-kali-pkgs cz-usb-gadget cz-flipper-gadget cz-badusb cz-ui-mode cz-hw-status cz-hdmi-hotplug cz-desktop-session cz-desktop-ctl cz-desktop-bar cz-tiling-tutorial gen-kali-wallpaper.py cz-stealth cz-ota cz-cap-uart; do
     cp -a "$REPO_ROOT/scripts/$s" "$TMP_BUNDLE/usr/local/bin/$s"
 done
 
+cp -a "$REPO_ROOT/overlays/desktop/sway-config" "$TMP_BUNDLE/etc/czctl/desktop/sway-config"
+cp -a "$REPO_ROOT/overlays/desktop/foot.ini" "$TMP_BUNDLE/etc/czctl/desktop/foot.ini"
+cp -a "$REPO_ROOT/overlays/desktop/fuzzel.ini" "$TMP_BUNDLE/etc/czctl/desktop/fuzzel.ini"
+cp -a "$REPO_ROOT/overlays/desktop/earlyoom.default" "$TMP_BUNDLE/etc/default/earlyoom"
+cp -a "$REPO_ROOT/overlays/desktop/cz-tiling-tutorial.desktop" "$TMP_BUNDLE/usr/share/applications/cz-tiling-tutorial.desktop"
+
 cp -a "$REPO_ROOT/overlays/systemd/czctl.service" "$TMP_BUNDLE/etc/systemd/system/czctl.service"
+cp -a "$REPO_ROOT/overlays/systemd/cz-desktop.service" "$TMP_BUNDLE/etc/systemd/system/cz-desktop.service"
+cp -a "$REPO_ROOT/overlays/systemd/cz-desktop-vnc.service" "$TMP_BUNDLE/etc/systemd/system/cz-desktop-vnc.service"
 cp -a "$REPO_ROOT/overlays/systemd/cz-stealth.service" "$TMP_BUNDLE/etc/systemd/system/cz-stealth.service"
 cp -a "$REPO_ROOT/overlays/systemd/cz-ui-ensure.service" "$TMP_BUNDLE/etc/systemd/system/cz-ui-ensure.service"
 cp -a "$REPO_ROOT/overlays/systemd/72-seat-cardputer-czctl.rules" "$TMP_BUNDLE/etc/udev/rules.d/72-seat-cardputer-czctl.rules"
@@ -220,7 +231,7 @@ if [[ "$SKIP_APT" -eq 0 ]]; then
     command -v mkfs.vfat >/dev/null 2>&1 || missing_pkgs+=(dosfstools)
     command -v fusermount3 >/dev/null 2>&1 || missing_pkgs+=(fuse3)
     command -v usbip >/dev/null 2>&1 || missing_pkgs+=(usbip)
-    for pkg in python3-requests python3-scapy kali-tweaks; do
+    for pkg in python3-requests python3-scapy kali-tweaks swaybg foot fuzzel xwayland wayvnc grim wl-clipboard seatd netsurf-gtk mousepad earlyoom; do
         dpkg -s "\$pkg" >/dev/null 2>&1 || missing_pkgs+=("\$pkg")
     done
     if dpkg -s chromium >/dev/null 2>&1 && ! dpkg -s chromium-headless-shell >/dev/null 2>&1; then
@@ -301,18 +312,32 @@ install -m 755 usr/share/czctl/ota-tools/* /usr/share/czctl/ota-tools/
 ln -sfn czctl /usr/share/flipctl
 install -m 644 etc/umtprd/umtprd.conf /etc/umtprd/umtprd.conf
 install -m 644 etc/cz-release /etc/cz-release
+install -d -m 755 /etc/czctl/desktop /usr/share/applications /etc/default
+install -m 644 etc/czctl/desktop/sway-config /etc/czctl/desktop/sway-config
+install -m 644 etc/czctl/desktop/foot.ini /etc/czctl/desktop/foot.ini
+install -m 644 etc/czctl/desktop/fuzzel.ini /etc/czctl/desktop/fuzzel.ini
+install -m 644 etc/default/earlyoom /etc/default/earlyoom
+install -m 644 usr/share/applications/cz-tiling-tutorial.desktop /usr/share/applications/cz-tiling-tutorial.desktop
+/usr/local/bin/gen-kali-wallpaper.py >/dev/null 2>&1 || true
 
 rm -f /etc/systemd/system/flipctl.service \
       /etc/systemd/system/multi-user.target.wants/flipctl.service \
       /etc/systemd/system/graphical.target.wants/flipctl.service \
       /etc/udev/rules.d/72-seat-cardputer-flipctl.rules
 install -m 644 etc/systemd/system/czctl.service /etc/systemd/system/czctl.service
+install -m 644 etc/systemd/system/cz-desktop.service /etc/systemd/system/cz-desktop.service
+install -m 644 etc/systemd/system/cz-desktop-vnc.service /etc/systemd/system/cz-desktop-vnc.service
 install -m 644 etc/systemd/system/cz-stealth.service /etc/systemd/system/cz-stealth.service
 install -m 644 etc/systemd/system/cz-ui-ensure.service /etc/systemd/system/cz-ui-ensure.service
 ln -sfn /etc/systemd/system/czctl.service /etc/systemd/system/flipctl.service
-install -d -m 755 /etc/systemd/system/multi-user.target.wants
+install -d -m 755 /etc/systemd/system/multi-user.target.wants /etc/systemd/system/graphical.target.wants
 ln -sfn /etc/systemd/system/cz-stealth.service /etc/systemd/system/multi-user.target.wants/cz-stealth.service
 ln -sfn /etc/systemd/system/cz-ui-ensure.service /etc/systemd/system/multi-user.target.wants/cz-ui-ensure.service
+ln -sfn /etc/systemd/system/cz-desktop.service /etc/systemd/system/graphical.target.wants/cz-desktop.service
+systemctl stop lightdm.service 2>/dev/null || true
+systemctl disable lightdm.service 2>/dev/null || true
+systemctl enable seatd.service earlyoom.service 2>/dev/null || true
+systemctl restart seatd.service earlyoom.service 2>/dev/null || true
 install -m 644 etc/udev/rules.d/72-seat-cardputer-czctl.rules /etc/udev/rules.d/72-seat-cardputer-czctl.rules
 
 cat > /etc/udev/rules.d/70-cardputerzero-peripherals.rules <<'EOF'

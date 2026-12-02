@@ -749,14 +749,17 @@ eatmydata apt-get install -y --no-install-recommends \
     pulseaudio-utils \
     alsa-utils \
     rtkit \
-    lxde-core \
-    xorg \
-    xserver-xorg-video-fbdev \
-    xserver-xorg-input-libinput \
-    lightdm \
-    lightdm-autologin-greeter \
-    qterminal \
-    feh \
+    swaybg \
+    foot \
+    fuzzel \
+    xwayland \
+    wayvnc \
+    grim \
+    wl-clipboard \
+    seatd \
+    netsurf-gtk \
+    mousepad \
+    earlyoom \
     polkitd \
     libdw1t64 \
     libgnutls30t64 \
@@ -897,8 +900,7 @@ sed -i 's/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen
 locale-gen en_US.UTF-8
 update-locale LANG=en_US.UTF-8
 update-alternatives --set regulatory.db /lib/firmware/regulatory.db-upstream 2>/dev/null || true
-update-alternatives --set x-session-manager /usr/bin/startlxde 2>/dev/null || true
-update-alternatives --set x-terminal-emulator /usr/bin/qterminal 2>/dev/null || true
+update-alternatives --set x-terminal-emulator /usr/bin/foot 2>/dev/null || true
 
 # Do not let dnsmasq/hostapd/ModemManager/iio-sensor-proxy auto-start at boot (saves idle RAM & CPU/I2C/USB wakeups)
 systemctl disable dnsmasq.service hostapd.service ModemManager.service iio-sensor-proxy.service 2>/dev/null || true
@@ -906,7 +908,7 @@ systemctl disable dnsmasq.service hostapd.service ModemManager.service iio-senso
 # Enable core system services
 systemctl set-default graphical.target
 systemctl enable NetworkManager.service ssh.service bluetooth.service hciuart.service \
-                 rtkit-daemon.service zramswap.service lightdm.service systemd-timesyncd.service
+                 rtkit-daemon.service zramswap.service seatd.service earlyoom.service systemd-timesyncd.service
 
 # Hold firmware packages so apt upgrade cannot overwrite CM0 Wi-Fi/BT firmware
 for pkg in firmware-brcm80211 firmware-nexmon kali-linux-firmware; do
@@ -1196,6 +1198,11 @@ stage_launcher() {
     install -m 755 "$SCRIPT_DIR/scripts/cz-ui-mode"        "$MNT_ROOT/usr/local/bin/cz-ui-mode"
     install -m 755 "$SCRIPT_DIR/scripts/cz-hw-status"      "$MNT_ROOT/usr/local/bin/cz-hw-status"
     install -m 755 "$SCRIPT_DIR/scripts/cz-hdmi-hotplug"   "$MNT_ROOT/usr/local/bin/cz-hdmi-hotplug"
+    install -m 755 "$SCRIPT_DIR/scripts/cz-desktop-session" "$MNT_ROOT/usr/local/bin/cz-desktop-session"
+    install -m 755 "$SCRIPT_DIR/scripts/cz-desktop-ctl"    "$MNT_ROOT/usr/local/bin/cz-desktop-ctl"
+    install -m 755 "$SCRIPT_DIR/scripts/cz-desktop-bar"    "$MNT_ROOT/usr/local/bin/cz-desktop-bar"
+    install -m 755 "$SCRIPT_DIR/scripts/cz-tiling-tutorial" "$MNT_ROOT/usr/local/bin/cz-tiling-tutorial"
+    install -m 755 "$SCRIPT_DIR/scripts/gen-kali-wallpaper.py" "$MNT_ROOT/usr/local/bin/gen-kali-wallpaper.py"
     install -m 755 "$SCRIPT_DIR/scripts/cz-stealth"        "$MNT_ROOT/usr/local/bin/cz-stealth"
     install -m 755 "$SCRIPT_DIR/scripts/cz-ota"            "$MNT_ROOT/usr/local/bin/cz-ota"
     install -m 755 "$SCRIPT_DIR/scripts/cz-cap-uart"       "$MNT_ROOT/usr/local/bin/cz-cap-uart"
@@ -1264,14 +1271,26 @@ DOCEOF
         [[ -f "$p" ]] && install -m 644 -o 1000 -g 1000 "$p" "$MNT_ROOT/home/kali/ir/$(basename "$p")"
     done
 
-    # Install czctl.service (with Alias=flipctl.service), cz-stealth.service, cz-ui-ensure.service, and activate DEFAULT_UI
+    # Install czctl.service, cz-desktop.service, cz-desktop-vnc.service, cz-stealth.service, cz-ui-ensure.service
+    install -d -m 755 "$MNT_ROOT/etc/czctl/desktop" "$MNT_ROOT/usr/share/applications" "$MNT_ROOT/etc/default"
+    install -m 644 "$SCRIPT_DIR/overlays/desktop/sway-config" "$MNT_ROOT/etc/czctl/desktop/sway-config"
+    install -m 644 "$SCRIPT_DIR/overlays/desktop/foot.ini" "$MNT_ROOT/etc/czctl/desktop/foot.ini"
+    install -m 644 "$SCRIPT_DIR/overlays/desktop/fuzzel.ini" "$MNT_ROOT/etc/czctl/desktop/fuzzel.ini"
+    install -m 644 "$SCRIPT_DIR/overlays/desktop/earlyoom.default" "$MNT_ROOT/etc/default/earlyoom"
+    install -m 644 "$SCRIPT_DIR/overlays/desktop/cz-tiling-tutorial.desktop" "$MNT_ROOT/usr/share/applications/cz-tiling-tutorial.desktop"
+    python3 "$SCRIPT_DIR/scripts/gen-kali-wallpaper.py" \
+        "$MNT_ROOT/usr/share/czctl/assets/kali-sway-wallpaper.png" \
+        "$MNT_ROOT/usr/share/czctl/assets/startpage.html"
+
     install -m 644 "$SCRIPT_DIR/overlays/systemd/czctl.service" "$MNT_ROOT/etc/systemd/system/czctl.service"
+    install -m 644 "$SCRIPT_DIR/overlays/systemd/cz-desktop.service" "$MNT_ROOT/etc/systemd/system/cz-desktop.service"
+    install -m 644 "$SCRIPT_DIR/overlays/systemd/cz-desktop-vnc.service" "$MNT_ROOT/etc/systemd/system/cz-desktop-vnc.service"
     install -m 644 "$SCRIPT_DIR/overlays/systemd/cz-stealth.service" "$MNT_ROOT/etc/systemd/system/cz-stealth.service"
     install -m 644 "$SCRIPT_DIR/overlays/systemd/cz-ui-ensure.service" "$MNT_ROOT/etc/systemd/system/cz-ui-ensure.service"
     ln -sfn /etc/systemd/system/czctl.service "$MNT_ROOT/etc/systemd/system/flipctl.service"
+    ln -sfn /etc/systemd/system/cz-desktop.service "$MNT_ROOT/etc/systemd/system/graphical.target.wants/cz-desktop.service"
     ln -sfn /etc/systemd/system/cz-stealth.service "$MNT_ROOT/etc/systemd/system/multi-user.target.wants/cz-stealth.service"
     ln -sfn /etc/systemd/system/cz-ui-ensure.service "$MNT_ROOT/etc/systemd/system/multi-user.target.wants/cz-ui-ensure.service"
-    install -d -m 755 "$MNT_ROOT/etc/default"
     cat > "$MNT_ROOT/etc/default/cz-stealth" <<'EOF'
 # CardputerZero Hostile-Network Stealth Mode: on | off
 STEALTH_MODE=off
@@ -1514,70 +1533,8 @@ EOF
     rm -f "$MNT_ROOT/etc/systemd/system/multi-user.target.wants/ModemManager.service" \
           "$MNT_ROOT/etc/systemd/system/dbus-org.freedesktop.ModemManager1.service"
 
-    # 2. X11 / HDMI Desktop Separation:
-    #    - Ignore internal TCA8418 keypad & IR receiver in Xorg so APPLaunch keeps exclusive LCD control
-    #    - Disable V3D glamor 2D acceleration to save CMA memory on 512MB LPDDR2 SoC
-    install -d "$MNT_ROOT/etc/X11/xorg.conf.d"
-    cat > "$MNT_ROOT/etc/X11/xorg.conf.d/40-cardputerzero-no-grab.conf" <<'EOF'
-Section "InputClass"
-    Identifier "CardputerZero integrated keypad - ignore in X11"
-    MatchProduct "tca8418c"
-    Option "Ignore" "on"
-EndSection
-
-Section "InputClass"
-    Identifier "CardputerZero IR receiver - ignore in X11"
-    MatchProduct "gpio_ir_recv"
-    Option "Ignore" "on"
-EndSection
-EOF
-
-    cat > "$MNT_ROOT/etc/X11/xorg.conf.d/98-vc4-no-glamor.conf" <<'EOF'
-Section "Device"
-    Identifier "vc4-noaccel"
-    Driver "modesetting"
-    Option "AccelMethod" "none"
-    Option "ShadowFB" "true"
-EndSection
-EOF
-
-    # LightDM autologin to LXDE on HDMI
-    install -d "$MNT_ROOT/etc/lightdm/lightdm.conf.d"
-    cat > "$MNT_ROOT/etc/lightdm/lightdm.conf.d/lightdm-autologin-greeter.conf" <<'EOF'
-[LightDM]
-logind-check-graphical=false
-
-[Seat:*]
-autologin-user=kali
-autologin-session=LXDE
-user-session=LXDE
-greeter-session=lightdm-autologin-greeter
-EOF
-
-    install -d "$MNT_ROOT/etc/xdg/lxsession/LXDE"
-    cat > "$MNT_ROOT/etc/xdg/lxsession/LXDE/autostart" <<'EOF'
-@lxpanel --profile LXDE
-@pcmanfm --desktop --profile LXDE
-xset s off
-xset -dpms
-xset s noblank
-EOF
-
-    local bg=""
-    bg="$(ls "$MNT_ROOT/usr/share/backgrounds/kali/"*.jpg "$MNT_ROOT/usr/share/backgrounds/kali/"*.png 2>/dev/null | head -1 || true)"
-    if [[ -n "$bg" && -f "$MNT_ROOT/etc/xdg/pcmanfm/LXDE/pcmanfm.conf" ]]; then
-        bg="${bg#"$MNT_ROOT"}"
-        sed -i "s|^wallpaper=.*|wallpaper=${bg}|" "$MNT_ROOT/etc/xdg/pcmanfm/LXDE/pcmanfm.conf"
-    fi
-
-    cat > "$MNT_ROOT/etc/skel/.xsession" <<'EOF'
-exec startlxde
-EOF
-    chmod 755 "$MNT_ROOT/etc/skel/.xsession"
-    install -m 755 -o 1000 -g 1000 "$MNT_ROOT/etc/skel/.xsession" "$MNT_ROOT/home/kali/.xsession"
-
-    # 3. Console Safety & HDMI VT2..VT6 Mapping:
-    #    Mask tty1 so keypad presses in APPLaunch never type into an active VT shell
+    # 2. Console Safety & HDMI VT2..VT6 Mapping:
+    #    Mask tty1 so keypad presses never type into an active VT shell
     rm -rf "$MNT_ROOT/etc/systemd/system/getty@tty1.service.d"
     rm -f  "$MNT_ROOT/etc/systemd/system/getty.target.wants/getty@tty1.service"
     ln -sfn /dev/null "$MNT_ROOT/etc/systemd/system/getty@tty1.service"
@@ -1598,25 +1555,13 @@ EOF
 ACTION=="add", SUBSYSTEM=="graphics", KERNEL=="fb[0-9]*", ATTR{name}=="vc4drmfb", RUN+="/usr/local/sbin/cz-hdmi-console %n"
 EOF
 
-    # On-demand HDMI desktop: skip LightDM/Xorg when booted unplugged, auto-start on
-    # HDMI plug-in, and stop after 5s unplug debounce to reclaim ~75-90 MiB RAM
-    install -d -m 755 "$MNT_ROOT/etc/default" \
-                      "$MNT_ROOT/etc/systemd/system/lightdm.service.d"
+    # On-demand Kali Sway Wayland desktop: skip `cz-desktop.service` when booted
+    # unplugged, auto-start on HDMI plug-in, and stop after 5s unplug debounce
+    install -d -m 755 "$MNT_ROOT/etc/default"
     cat > "$MNT_ROOT/etc/default/cz-hdmi-desktop" <<'EOF'
 # CardputerZero HDMI desktop policy: auto | always | off
 HDMI_DESKTOP_MODE=auto
 HDMI_UNPLUG_DELAY=5
-EOF
-    cat > "$MNT_ROOT/etc/systemd/system/lightdm.service.d/hdmi-on-demand.conf" <<'EOF'
-[Unit]
-After=systemd-user-sessions.service systemd-udev-settle.service
-OnFailure=
-
-[Service]
-ExecCondition=/usr/local/bin/cz-hdmi-hotplug check
-Restart=on-failure
-RestartSec=2s
-TimeoutStopSec=10s
 EOF
     cat > "$MNT_ROOT/etc/systemd/system/cz-hdmi-hotplug.service" <<'EOF'
 [Unit]
@@ -2114,9 +2059,9 @@ CHROOT
     vcheck "grep -qx 'AutoEnable=false' '$MNT_ROOT/etc/bluetooth/main.conf'" "Bluetooth AutoEnable=false not set in /etc/bluetooth/main.conf"
     vcheck "grep -q 'KERNEL==\"rfkill\"' '$MNT_ROOT/etc/udev/rules.d/70-cardputerzero-peripherals.rules'" "Missing rfkill netdev permission rule"
     vcheck "grep -q '0fe6' '$MNT_ROOT/etc/udev/rules.d/70-cardputerzero-peripherals.rules' && [[ -f '$MNT_ROOT/etc/NetworkManager/conf.d/20-wifi-powersave.conf' && -f '$MNT_ROOT/etc/systemd/journald.conf.d/volatile.conf' ]]" "Missing USB LAN autosuspend, Wi-Fi powersave, or volatile journald config"
-    vcheck "[[ -f '$MNT_ROOT/etc/X11/xorg.conf.d/40-cardputerzero-no-grab.conf' ]]" "Missing X11 keypad/IR ignore config"
-    vcheck "[[ -f '$MNT_ROOT/etc/X11/xorg.conf.d/98-vc4-no-glamor.conf' ]]" "Missing X11 no-glamor config"
-    vcheck "[[ -f '$MNT_ROOT/etc/systemd/system/lightdm.service.d/hdmi-on-demand.conf' && -f '$MNT_ROOT/etc/systemd/system/cz-hdmi-hotplug.service' && -f '$MNT_ROOT/etc/default/cz-hdmi-desktop' ]]" "Missing on-demand HDMI desktop units/config"
+    vcheck "[[ -f '$MNT_ROOT/etc/czctl/desktop/sway-config' && -f '$MNT_ROOT/etc/czctl/desktop/foot.ini' && -f '$MNT_ROOT/etc/czctl/desktop/fuzzel.ini' ]]" "Missing Sway/foot/fuzzel desktop configs"
+    vcheck "[[ -f '$MNT_ROOT/usr/share/applications/cz-tiling-tutorial.desktop' && -f '$MNT_ROOT/usr/share/czctl/assets/kali-sway-wallpaper.png' ]]" "Missing Tiling Guide .desktop or Sway wallpaper"
+    vcheck "[[ -f '$MNT_ROOT/etc/systemd/system/cz-desktop.service' && -f '$MNT_ROOT/etc/systemd/system/cz-hdmi-hotplug.service' && -f '$MNT_ROOT/etc/default/cz-hdmi-desktop' ]]" "Missing on-demand Sway desktop units/config"
     vcheck "[[ -f '$MNT_ROOT/var/lib/systemd/linger/kali' ]]" "Missing systemd linger for kali"
     vcheck "[[ -x '$MNT_ROOT/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch' && ! -e '$MNT_ROOT/usr/lib/cz-kali/M5CardputerZero-APPLaunch.m5' ]]" "APPLaunch missing or still diverted/patched"
     vcheck "[[ -L '$MNT_ROOT/etc/systemd/system/multi-user.target.wants/czctl.service' && ! -e '$MNT_ROOT/home/kali/.config/systemd/user/default.target.wants/APPLaunch.service' && ! -e '$MNT_ROOT/etc/systemd/user/default.target.wants/APPLaunch.service' ]]" "czctl.service must be boot UI and APPLaunch.service must stay on-demand"
@@ -2162,9 +2107,9 @@ CHROOT
     vcheck "[[ -f '$MNT_ROOT/etc/cz-release' && -f '$MNT_ROOT/usr/share/czctl/ota-pub.pem' ]]" "Missing /etc/cz-release or /usr/share/czctl/ota-pub.pem"
     vcheck "[[ -f '$MNT_ROOT/etc/sysctl.d/50-cz-network.conf' ]] && getcap '$MNT_ROOT/usr/bin/ping' | grep -q 'cap_net_raw'" "Missing 50-cz-network.conf ping_group_range or cap_net_raw on /usr/bin/ping"
     vcheck "grep -qx 'uinput' '$MNT_ROOT/etc/modules-load.d/cardputerzero.conf' && grep -q 'KERNEL==\"uinput\"' '$MNT_ROOT/etc/udev/rules.d/70-cardputerzero-peripherals.rules'" "Missing uinput autoload or udev rule"
-    vcheck "dpkg_installed sway && dpkg_installed umtp-responder && dpkg_installed usbip && dpkg_installed fuse3 && dpkg_installed iperf3 && dpkg_installed zstd" "Missing sway/umtp-responder/usbip/fuse3/iperf3/zstd"
+    vcheck "dpkg_installed sway && dpkg_installed foot && dpkg_installed fuzzel && dpkg_installed xwayland && dpkg_installed wayvnc && dpkg_installed seatd && dpkg_installed earlyoom && dpkg_installed umtp-responder && dpkg_installed usbip && dpkg_installed fuse3 && dpkg_installed iperf3 && dpkg_installed zstd" "Missing sway/foot/fuzzel/xwayland/wayvnc/seatd/earlyoom/umtp-responder/usbip/fuse3/iperf3/zstd"
     vcheck "dpkg_installed python3-requests && dpkg_installed kali-tweaks" "Missing python3-requests or kali-tweaks"
-    for kbin in cz-sysmon cz-term cz-term80 cz-kali-menu cz-kali-pkgs cz-usb-gadget cz-flipper-gadget cz-badusb cz-ui-mode cz-hw-status cz-hdmi-hotplug cz-stealth cz-ota cz-cap-uart monstart monstop; do
+    for kbin in cz-sysmon cz-term cz-term80 cz-kali-menu cz-kali-pkgs cz-usb-gadget cz-flipper-gadget cz-badusb cz-ui-mode cz-hw-status cz-hdmi-hotplug cz-desktop-session cz-desktop-ctl cz-desktop-bar cz-tiling-tutorial gen-kali-wallpaper.py cz-stealth cz-ota cz-cap-uart monstart monstop; do
         vcheck "[[ -x '$MNT_ROOT/usr/local/bin/$kbin' ]]" "Missing helper binary/script: /usr/local/bin/$kbin"
     done
     for leg_dt in kali-wifi.desktop kali-term80.desktop kali-zsh.desktop kali-menu.desktop kali-btop.desktop kali-lanscan.desktop kali-pktsniff.desktop kali-usbgadget.desktop kali-pkgs.desktop; do
