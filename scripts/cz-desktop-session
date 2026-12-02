@@ -69,4 +69,10 @@ fi
 rm -f "$XDG_RUNTIME_DIR/cz-desktop-sway.sock" "$XDG_RUNTIME_DIR/cz-desktop-env"
 unset WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY SWAYSOCK
 
-exec /usr/bin/sway -c /etc/czctl/desktop/sway-config
+sway_cfg="/etc/czctl/desktop/sway-config"
+if [[ ! -x /usr/bin/Xwayland ]]; then
+    sway_cfg="$XDG_RUNTIME_DIR/cz-desktop-sway-config"
+    sed 's/^xwayland enable$/xwayland disable/' /etc/czctl/desktop/sway-config > "$sway_cfg"
+fi
+
+exec /usr/bin/sway -c "$sway_cfg"

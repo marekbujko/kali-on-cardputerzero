@@ -155,6 +155,9 @@ case "$cmd" in
         elif command -v fuzzel >/dev/null 2>&1; then
             sway_exec exec "/usr/bin/fuzzel --config=/etc/czctl/desktop/fuzzel.ini" || \
                 exec /usr/bin/fuzzel --config=/etc/czctl/desktop/fuzzel.ini
+        elif [[ -x /usr/local/bin/cz-desktop-deps ]]; then
+            sudo -n systemctl --no-block start cz-desktop-deps.service 2>/dev/null || true
+            sway_exec exec "/usr/bin/qterminal" || true
         fi
         ;;
 
@@ -250,6 +253,15 @@ case "$cmd" in
         mode="$(vnc_mode)"
         if [[ "$mode" == "off" ]]; then
             exit 0
+        fi
+        if [[ ! -x /usr/bin/wayvnc ]]; then
+            if [[ -x /usr/local/bin/cz-desktop-deps ]]; then
+                sudo -n /usr/local/bin/cz-desktop-deps >/dev/null 2>&1 || true
+            fi
+            if [[ ! -x /usr/bin/wayvnc ]]; then
+                sleep 10
+                exit 1
+            fi
         fi
 
         # Auto-provision ~/.config/czctl/wayvnc (TLS + RSA-AES + Apple DH + VNC DES auth)

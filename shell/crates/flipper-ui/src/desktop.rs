@@ -600,6 +600,9 @@ pub fn idle_extra_links(primary_v4: Option<&str>) -> Vec<crate::status::Link> {
 
 pub fn main_menu_status() -> String {
     let vnc = vnc_mode();
+    if Path::new("/run/cz-desktop-deps.status").exists() && !socket_live() {
+        return "SETUP".into();
+    }
     if socket_live() {
         let snap = snapshot();
         if vnc != "off" && snap.output_label != "HDMI" {

@@ -1,0 +1,13 @@
+[Unit]
+Description=Complete Kali Sway Desktop Packages After OTA Upgrade
+ConditionPathExists=!/var/lib/cz-ota/sway-desktop-deps.ok
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/cz-desktop-deps
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

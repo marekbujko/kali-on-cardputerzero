@@ -1,0 +1,2 @@
+ACTION=="add", SUBSYSTEM=="drm", KERNEL=="card[0-9]*-HDMI-A-*", RUN+="/usr/bin/systemctl --no-block start cz-hdmi-hotplug.service"
+ACTION=="change", SUBSYSTEM=="drm", KERNEL=="card[0-9]*", ENV{ID_PATH}!="platform-3f204000.spi-cs-0", RUN+="/usr/bin/systemctl --no-block start cz-hdmi-hotplug.service"

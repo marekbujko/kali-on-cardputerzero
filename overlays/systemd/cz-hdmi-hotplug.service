@@ -1,0 +1,7 @@
+[Unit]
+Description=CardputerZero On-Demand HDMI Desktop Hotplug Handler
+After=systemd-user-sessions.service multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/cz-hdmi-hotplug sync

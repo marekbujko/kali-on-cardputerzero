@@ -3,7 +3,6 @@ Description=Kali Cyberdeck Wayland VNC Server (wayvnc :5900)
 After=cz-desktop.service
 Requires=cz-desktop.service
 PartOf=cz-desktop.service
-ConditionPathExists=/usr/bin/wayvnc
 
 [Service]
 Type=simple
