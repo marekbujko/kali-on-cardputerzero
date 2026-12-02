@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Kali Tiling Guide
+GenericName=Desktop Tutorial
+Comment=Interactive beginner tutorial & shortcut cheat-sheet for Kali Sway Desktop
+Exec=/usr/local/bin/cz-tiling-tutorial
+Icon=preferences-desktop-keyboard-shortcuts
+Terminal=false
+Categories=Utility;Documentation;
+Keywords=tutorial;help;guide;sway;tiling;shortcuts;keyboard;

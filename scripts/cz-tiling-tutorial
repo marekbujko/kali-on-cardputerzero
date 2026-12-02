@@ -1,0 +1,649 @@
+#!/usr/bin/env python3
+"""cz-tiling-tutorial — Interactive Beginner Guide for Kali Sway Desktop on CardputerZero."""
+import json
+import os
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+ENV_FILE = "/run/user/1000/cz-desktop-env"
+SOCK_LINK = "/run/user/1000/cz-desktop-sway.sock"
+DISMISS_FILE = os.path.expanduser("~/.config/czctl/tutorial-dismissed")
+IPC_MAGIC = b"i3-ipc"
+IPC_TYPES = {
+    "command": 0,
+    "get_workspaces": 1,
+    "get_outputs": 3,
+    "get_tree": 4,
+}
+
+
+def hydrate_wayland_env() -> None:
+    os.environ.setdefault("XDG_RUNTIME_DIR", "/run/user/1000")
+    if os.path.exists(ENV_FILE):
+        try:
+            with open(ENV_FILE, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if line.startswith("export ") and "=" in line:
+                        k, v = line[7:].split("=", 1)
+                        v = v.strip().strip("'").strip('"')
+                        os.environ.setdefault(k, v)
+        except OSError:
+            pass
+    if os.path.exists(SOCK_LINK):
+        os.environ.setdefault("SWAYSOCK", SOCK_LINK)
+    os.environ.setdefault("GDK_BACKEND", "wayland,x11")
+    os.environ.setdefault("NO_AT_BRIDGE", "1")
+
+
+def _recv_exact(sock: socket.socket, n: int) -> bytes:
+    chunks = []
+    got = 0
+    while got < n:
+        part = sock.recv(n - got)
+        if not part:
+            raise EOFError
+        chunks.append(part)
+        got += len(part)
+    return b"".join(chunks)
+
+
+def sway_ipc(msg_kind: int, payload: str = ""):
+    sock_path = os.environ.get("SWAYSOCK", SOCK_LINK)
+    if not os.path.exists(sock_path):
+        return None
+    body = payload.encode("utf-8")
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(0.4)
+            s.connect(sock_path)
+            s.sendall(IPC_MAGIC + struct.pack("=II", len(body), msg_kind) + body)
+            hdr = _recv_exact(s, 14)
+            if hdr[:6] != IPC_MAGIC:
+                return None
+            length, _rtype = struct.unpack("=II", hdr[6:14])
+            if length > 2 * 1024 * 1024:
+                return None
+            raw = _recv_exact(s, length)
+            return json.loads(raw.decode("utf-8"))
+    except Exception:
+        return None
+
+
+def sway_json(msg_type: str):
+    return sway_ipc(IPC_TYPES.get(msg_type, 4))
+
+
+def sway_cmd(cmd: str) -> bool:
+    res = sway_ipc(0, cmd)
+    return res is not None
+
+
+def iter_nodes(node: dict):
+    yield node
+    for child in node.get("nodes", []) + node.get("floating_nodes", []):
+        yield from iter_nodes(child)
+
+
+def focus_existing_instance() -> bool:
+    tree = sway_json("get_tree")
+    if not tree:
+        return False
+    for n in iter_nodes(tree):
+        if n.get("app_id") == "cz-tiling-tutorial" or (
+            n.get("window_properties", {}).get("class") == "Cz-tiling-tutorial"
+        ):
+            sway_cmd('[app_id="cz-tiling-tutorial"] focus')
+            return True
+    return False
+
+
+LESSONS = [
+    {
+        "badge": "WELCOME",
+        "title": "1 / 6 — Welcome to Tiling Windows!",
+        "keys": "[Opt] on Cardputer  =  [Alt]    •    [Super] on USB Keyboard",
+        "body": (
+            "Unlike traditional desktops where windows overlap and need a mouse to drag around, "
+            "<b>Sway</b> is a <b>tiling desktop</b>:\n\n"
+            "• First window fills the screen cleanly.\n"
+            "• Second window automatically splits the screen <b>50 / 50</b> side-by-side.\n"
+            "• You can do <b>everything from the keyboard</b> — and USB mice or Cardputer Mouse "
+            "still work anytime (you can even click the buttons in the top bar!).\n\n"
+            "<b>Tip:</b> Inside this guide, press <b>Right / Left</b> (or click <b>Next →</b>) to step through 6 quick lessons."
+        ),
+        "try_label": "Next Lesson →",
+        "try_action": "next",
+        "goal_hint": "Ready? Press Right Arrow or Enter to try opening your first tiled terminal!",
+    },
+    {
+        "badge": "LESSON 1",
+        "title": "2 / 6 — Open & Close Windows",
+        "keys": "[Opt] + [Enter]  Open Terminal     •     [Opt] + [Shift] + [Q]  Close Window",
+        "body": (
+            "Let's see tiling in action right now!\n\n"
+            "1. Hold <b>Opt</b> (bottom-left on Cardputer, or <b>Alt / Super</b> on a USB keyboard) "
+            "and press <b>Enter</b>.\n"
+            "2. Watch how a <b>foot</b> terminal immediately snaps into the right half of the screen "
+            "next to this guide — zero dragging needed!\n"
+            "3. When you want to close whatever window has the <b>bright blue border</b>, press "
+            "<b>Opt + Shift + Q</b> (or type <tt>exit</tt> in a terminal).\n\n"
+            "<b>Cardputer Tip:</b> <b>Shift</b>, <b>Fn</b>, and <b>Sym</b> on CardputerZero are "
+            "<b>sticky keys</b>! Instead of holding 3 keys at once (like <b>Opt + Shift + Q</b> or "
+            "<b>Opt + Shift + Arrows</b>), tap <b>Shift</b>, <b>Fn</b>, or <b>Sym</b> first to latch "
+            "it on, then press the remaining keys comfortably."
+        ),
+        "try_label": "Try It: Spawn a Terminal Beside This Guide",
+        "try_action": "term",
+        "goal_hint": "Goal: Open at least one other window alongside this guide (Opt + Enter).",
+    },
+    {
+        "badge": "LESSON 2",
+        "title": "3 / 6 — Switch Focus & Move Tiles",
+        "keys": "[Opt] + [← ↑ ↓ →]  Focus Window     •     [Opt] + [Shift] + [← ↑ ↓ →]  Move Tile",
+        "body": (
+            "Notice the <b>bright Kali-blue border</b> around the active window — that shows where your typing goes.\n\n"
+            "• Press <b>Opt + Left / Right / Up / Down</b> (or <b>Opt + Tab</b>) to jump focus between windows.\n"
+            "• Add <b>Shift</b> (<b>Opt + Shift + Left / Right</b>) to <b>swap</b> the windows' positions!\n"
+            "• Want one tile wider? Press <b>Ctrl + Opt + Left / Right</b> to resize."
+        ),
+        "try_label": "Try It: Swap Window Positions",
+        "try_action": "swap",
+        "goal_hint": "Goal: Switch focus to another window using Opt + Arrows or Opt + Tab.",
+    },
+    {
+        "badge": "LESSON 3",
+        "title": "4 / 6 — Tabbed, Split & Fullscreen Layouts",
+        "keys": "[Opt] + [T]  Tabbed   •   [Opt] + [E]  Side-by-Side   •   [Opt] + [Shift] + [F]  Fullscreen",
+        "body": (
+            "On smaller portable monitors, side-by-side splits can get narrow once 3+ apps are open. "
+            "Sway lets you switch layouts instantly:\n\n"
+            "• <b>Opt + T</b> — <b>Tabbed Mode</b>: stacks windows with clickable title tabs at the top, "
+            "just like web browser tabs! Switch tabs with <b>Opt + Left / Right</b>.\n"
+            "• <b>Opt + E</b> — Return to normal <b>Side-by-Side Split</b>.\n"
+            "• <b>Opt + S</b> — Flip split between Horizontal (left|right) and Vertical (top/bottom).\n"
+            "• <b>Opt + Shift + F</b> (or <b>F11</b>) — Zoom any window <b>Fullscreen</b> and back!"
+        ),
+        "try_label": "Try It: Toggle Tabbed / Split Layout",
+        "try_action": "tabbed",
+        "goal_hint": "Goal: Try Tabbed mode (Opt + T) or Fullscreen (Opt + Shift + F).",
+    },
+    {
+        "badge": "LESSON 4",
+        "title": "5 / 6 — App Launcher & Workspaces 1..5",
+        "keys": "[Opt] + [Space]  App Menu     •     [Opt] + [1..5]  Switch Workspace",
+        "body": (
+            "Keep tasks organized across <b>5 clean Workspaces</b> (shown at the top-left of the bar):\n\n"
+            "• Press <b>Opt + Space</b> (or click <b>[Apps]</b> in the top bar) to open <b>fuzzel</b> — "
+            "start typing any app name (<i>Terminal, NetSurf, Mousepad, Wireshark</i>) and press <b>Enter</b>.\n"
+            "• Press <b>Opt + 2</b> to jump to clean <b>Workspace 2</b>, and <b>Opt + 1</b> to come right back here!\n"
+            "• Press <b>Opt + Shift + 2</b> to send the focused window to Workspace 2."
+        ),
+        "try_label": "Try It: Pop Open the App Menu (fuzzel)",
+        "try_action": "menu",
+        "goal_hint": "Goal: Open the App Launcher (Opt + Space) or visit Workspace 2 (Opt + 2).",
+    },
+    {
+        "badge": "LESSON 5",
+        "title": "6 / 6 — Using Cardputer as Keyboard, Mouse & Quick Panel",
+        "keys": "1.9\" Menu → Kali Desktop → Input (Kbd + Mouse)   •   [Ctrl] + [Opt]  Toggle Mouse",
+        "body": (
+            "No external USB keyboard or mouse? Your <b>CardputerZero</b> does both!\n\n"
+            "1. On the 1.9\" handheld LCD, open <b>Kali Desktop</b> from the Main Menu:\n"
+            "   • Launch apps, switch workspaces/layouts, toggle <b>Speaker ↔ HDMI Audio</b>, or turn on "
+            "<b>Remote VNC (:5900)</b> with single taps.\n"
+            "2. Select <b>Input (Kbd + Mouse)</b> to drive this desktop from the Cardputer:\n"
+            "   • <b>KEYBOARD Mode</b>: Full 46-key typing + <b>Opt</b> window shortcuts.\n"
+            "   • Press <b>Ctrl + Opt</b> anytime to flip into <b>MOUSE Mode</b>: <b>F / Z / X / C</b> "
+            "(or Arrows — no Fn needed!) glide the mouse cursor, <b>Enter</b> = Left Click, "
+            "<b>Backspace</b> = Right Click, <b>Tab</b> = Drag Lock, <b>W / S</b> = Scroll!\n"
+            "   • <b>Hold Esc</b> (0.6s) returns focus to the 1.9\" Quick Panel.\n\n"
+            "<i>You can re-open this guide anytime with <b>Fn + H</b> (<tt>[HELP]</tt>), <b>Opt + /</b>, "
+            "<b>F1</b>, or clicking <b>[? Guide]</b> in the top bar!</i>"
+        ),
+        "try_label": "Open Cheat-Sheet Tab",
+        "try_action": "cheatsheet",
+        "goal_hint": "All set! Click '[✓] Open guide on startup' below if you don't need it next time.",
+    },
+]
+
+CHEATSHEET_ROWS = [
+    ("Opt + Enter  /  Super + Enter", "Open Terminal (foot)"),
+    ("Opt + Space  /  Super + D", "Open Searchable App Menu (fuzzel)"),
+    ("Opt + W  /  Super + W", "Open Lightweight Web Browser (NetSurf)"),
+    ("Fn + H ([HELP])  /  Opt + /  /  F1", "Open this Kali Tiling Guide"),
+    ("Opt + Shift + Q  /  Super + Q", "Close Focused Window"),
+    ("Opt + ← ↑ ↓ →  (or Opt + Tab)", "Move Focus Between Windows"),
+    ("Opt + Shift + ← ↑ ↓ →", "Move / Swap Focused Window"),
+    ("Ctrl + Opt + ← ↑ ↓ →", "Resize Focused Window"),
+    ("Opt + T  /  Opt + E  /  Opt + S", "Tabbed Mode  /  Side-by-Side  /  Flip Split"),
+    ("Opt + Shift + F  (or F11)", "Toggle Fullscreen"),
+    ("Opt + Shift + Space", "Toggle Floating Window"),
+    ("Opt + 1..5", "Switch to Workspace 1..5"),
+    ("Opt + Shift + 1..5", "Move Window to Workspace 1..5"),
+    ("Fn + J ([PRTSC])  /  Opt + P", "Save Screenshot to ~/Pictures"),
+    ("Ctrl + Opt  (in 1.9\" Input Mode)", "Toggle Cardputer Keyboard ↔ Mouse (F/Z/X/C moves)"),
+    ("Hold Esc  (in 1.9\" Input Mode)", "Return Control to 1.9\" Handheld Quick Panel"),
+]
+
+CSS = b"""
+window {
+    background-color: #0b0f17;
+    color: #e3eaf4;
+}
+.header-bar {
+    background-color: #111927;
+    border-bottom: 1px solid #24344d;
+    padding: 10px 16px;
+}
+.title-main {
+    color: #63a4ff;
+    font-weight: bold;
+    font-size: 16px;
+}
+.subtitle-main {
+    color: #8fa1b8;
+    font-size: 12px;
+}
+.card {
+    background-color: #121a28;
+    border: 1px solid #24344d;
+    border-radius: 6px;
+    padding: 16px;
+}
+.badge {
+    background-color: #1b345c;
+    color: #7cf0dc;
+    font-weight: bold;
+    font-size: 11px;
+    padding: 3px 8px;
+    border-radius: 4px;
+}
+.lesson-title {
+    color: #ffffff;
+    font-weight: bold;
+    font-size: 17px;
+}
+.keycap-bar {
+    background-color: #0d131f;
+    border: 1px solid #367bf0;
+    border-radius: 5px;
+    padding: 8px 12px;
+    color: #7cf0dc;
+    font-family: monospace;
+    font-weight: bold;
+    font-size: 13px;
+}
+.body-text {
+    color: #dce3ee;
+    font-size: 13.5px;
+}
+.goal-pending {
+    background-color: #152033;
+    border: 1px solid #2b3e5e;
+    border-radius: 5px;
+    padding: 8px 12px;
+    color: #a9b8ce;
+    font-size: 12.5px;
+}
+.goal-done {
+    background-color: #112a1f;
+    border: 1px solid #38a169;
+    border-radius: 5px;
+    padding: 8px 12px;
+    color: #78f0a3;
+    font-weight: bold;
+    font-size: 12.5px;
+}
+button {
+    background-image: none;
+    background-color: #192538;
+    color: #e3eaf4;
+    border: 1px solid #2e4263;
+    border-radius: 5px;
+    padding: 6px 14px;
+}
+button:hover {
+    background-color: #23344f;
+}
+button.primary {
+    background-color: #2353a4;
+    border-color: #4ea1ff;
+    color: #ffffff;
+    font-weight: bold;
+}
+button.primary:hover {
+    background-color: #2d65c4;
+}
+.cheat-key {
+    color: #7cf0dc;
+    font-family: monospace;
+    font-weight: bold;
+    font-size: 12px;
+}
+.cheat-desc {
+    color: #dce3ee;
+    font-size: 12px;
+}
+"""
+
+
+def run_gui() -> int:
+    import gi
+
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gdk, GLib, Gtk
+
+    GLib.set_prgname("cz-tiling-tutorial")
+    GLib.set_application_name("Kali Tiling Guide")
+
+    provider = Gtk.CssProvider()
+    provider.load_from_data(CSS)
+    screen = Gdk.Screen.get_default()
+    if screen is not None:
+        Gtk.StyleContext.add_provider_for_screen(
+            screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+
+    win = Gtk.Window(title="Kali Tiling Guide — Sway Quickstart")
+    win.set_default_size(620, 520)
+    win.set_border_width(0)
+    win.connect("destroy", Gtk.main_quit)
+
+    state = {
+        "idx": 0,
+        "completed": {0: True},
+        "saw_unfocused": False,
+        "saw_ws_other": False,
+        "tabbed_toggle": False,
+    }
+
+    root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+    win.add(root)
+
+    # Top header with mode switcher (compact so 50/50 split on 1280x720 never clips)
+    hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    hdr.get_style_context().add_class("header-bar")
+    title_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+    lbl_h1 = Gtk.Label(label="KALI // TILING GUIDE", xalign=0)
+    lbl_h1.get_style_context().add_class("title-main")
+    lbl_sub = Gtk.Label(
+        label="Learn Sway in 2 min (Arrows, Enter, or Mouse)", xalign=0
+    )
+    lbl_sub.get_style_context().add_class("subtitle-main")
+    lbl_sub.set_ellipsize(3)  # PANGO_ELLIPSIZE_END on very narrow splits
+    title_col.pack_start(lbl_h1, False, False, 0)
+    title_col.pack_start(lbl_sub, False, False, 0)
+    hdr.pack_start(title_col, True, True, 0)
+
+    stack = Gtk.Stack()
+    stack.set_transition_type(Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
+    stack.set_transition_duration(150)
+
+    btn_tab_lessons = Gtk.Button(label="Lessons")
+    btn_tab_cheat = Gtk.Button(label="Shortcuts (C)")
+    hdr.pack_end(btn_tab_cheat, False, False, 0)
+    hdr.pack_end(btn_tab_lessons, False, False, 0)
+    root.pack_start(hdr, False, False, 0)
+    root.pack_start(stack, True, True, 0)
+
+    # --- Page 1: Interactive Lessons ---
+    lesson_outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    lesson_outer.set_border_width(12)
+
+    lesson_scroll = Gtk.ScrolledWindow()
+    lesson_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+
+    card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    card.get_style_context().add_class("card")
+
+    top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    lbl_badge = Gtk.Label(xalign=0)
+    lbl_badge.get_style_context().add_class("badge")
+    lbl_step_dots = Gtk.Label(xalign=1)
+    lbl_step_dots.get_style_context().add_class("subtitle-main")
+    top_row.pack_start(lbl_badge, False, False, 0)
+    top_row.pack_end(lbl_step_dots, False, False, 0)
+
+    lbl_title = Gtk.Label(xalign=0)
+    lbl_title.get_style_context().add_class("lesson-title")
+    lbl_title.set_line_wrap(True)
+    lbl_title.set_width_chars(28)
+    lbl_title.set_max_width_chars(62)
+
+    lbl_keys = Gtk.Label(xalign=0)
+    lbl_keys.get_style_context().add_class("keycap-bar")
+    lbl_keys.set_line_wrap(True)
+    lbl_keys.set_width_chars(28)
+    lbl_keys.set_max_width_chars(62)
+
+    lbl_body = Gtk.Label(xalign=0, yalign=0)
+    lbl_body.get_style_context().add_class("body-text")
+    lbl_body.set_line_wrap(True)
+    lbl_body.set_width_chars(28)
+    lbl_body.set_max_width_chars(62)
+
+    lbl_goal = Gtk.Label(xalign=0)
+    lbl_goal.set_line_wrap(True)
+    lbl_goal.set_width_chars(28)
+    lbl_goal.set_max_width_chars(62)
+
+    btn_try = Gtk.Button(label="Try Action")
+    btn_try.get_style_context().add_class("primary")
+
+    card.pack_start(top_row, False, False, 0)
+    card.pack_start(lbl_title, False, False, 0)
+    card.pack_start(lbl_keys, False, False, 0)
+    card.pack_start(lbl_body, True, True, 4)
+    card.pack_start(lbl_goal, False, False, 0)
+    card.pack_start(btn_try, False, False, 0)
+    lesson_scroll.add(card)
+    lesson_outer.pack_start(lesson_scroll, True, True, 0)
+
+    # Footer controls (plain Gtk.Button so GTK never swaps into Adwaita's grey :checked theme)
+    footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    state["autostart"] = not os.path.exists(DISMISS_FILE)
+    btn_autostart = Gtk.Button()
+
+    def sync_autostart_label() -> None:
+        mark = "✓" if state["autostart"] else "  "
+        btn_autostart.set_label(f"[{mark}] Open guide on startup")
+
+    def toggle_autostart(_btn=None) -> None:
+        state["autostart"] = not state["autostart"]
+        os.makedirs(os.path.dirname(DISMISS_FILE), exist_ok=True)
+        if state["autostart"]:
+            try:
+                os.remove(DISMISS_FILE)
+            except OSError:
+                pass
+        else:
+            with open(DISMISS_FILE, "w", encoding="utf-8") as f:
+                f.write("1\n")
+        sync_autostart_label()
+
+    sync_autostart_label()
+    btn_autostart.connect("clicked", toggle_autostart)
+
+    btn_prev = Gtk.Button(label="← Prev")
+    btn_next = Gtk.Button(label="Next →")
+    btn_next.get_style_context().add_class("primary")
+    btn_close = Gtk.Button(label="Close (Esc)")
+
+    footer.pack_start(btn_autostart, False, False, 0)
+    footer.pack_end(btn_close, False, False, 0)
+    footer.pack_end(btn_next, False, False, 0)
+    footer.pack_end(btn_prev, False, False, 0)
+    lesson_outer.pack_start(footer, False, False, 0)
+
+    stack.add_named(lesson_outer, "lessons")
+
+    # --- Page 2: Full Cheat-Sheet ---
+    cheat_scroll = Gtk.ScrolledWindow()
+    cheat_scroll.set_border_width(14)
+    cheat_grid = Gtk.Grid(column_spacing=20, row_spacing=8)
+    cheat_grid.get_style_context().add_class("card")
+    for r_idx, (k_txt, d_txt) in enumerate(CHEATSHEET_ROWS):
+        kl = Gtk.Label(label=k_txt, xalign=0)
+        kl.get_style_context().add_class("cheat-key")
+        dl = Gtk.Label(label=d_txt, xalign=0)
+        dl.get_style_context().add_class("cheat-desc")
+        cheat_grid.attach(kl, 0, r_idx, 1, 1)
+        cheat_grid.attach(dl, 1, r_idx, 1, 1)
+    cheat_scroll.add(cheat_grid)
+    stack.add_named(cheat_scroll, "cheatsheet")
+
+    def render_lesson() -> None:
+        idx = state["idx"]
+        item = LESSONS[idx]
+        lbl_badge.set_text(item["badge"])
+        dots = "  ".join("●" if i == idx else ("✓" if state["completed"].get(i) else "○") for i in range(len(LESSONS)))
+        lbl_step_dots.set_text(dots)
+        lbl_title.set_text(item["title"])
+        lbl_keys.set_text(item["keys"])
+        lbl_body.set_markup(item["body"])
+        btn_try.set_label(item["try_label"])
+        btn_prev.set_sensitive(idx > 0)
+        btn_next.set_sensitive(idx + 1 < len(LESSONS))
+
+        ctx = lbl_goal.get_style_context()
+        ctx.remove_class("goal-pending")
+        ctx.remove_class("goal-done")
+        if state["completed"].get(idx) and idx > 0:
+            ctx.add_class("goal-done")
+            lbl_goal.set_text("✓ Completed! Great job — try it again or press Next → to continue.")
+        else:
+            ctx.add_class("goal-pending")
+            lbl_goal.set_text(item["goal_hint"])
+
+    def go_delta(d: int) -> None:
+        nxt = max(0, min(len(LESSONS) - 1, state["idx"] + d))
+        if nxt != state["idx"]:
+            state["idx"] = nxt
+            render_lesson()
+
+    def run_try_action(_btn=None) -> None:
+        act = LESSONS[state["idx"]]["try_action"]
+        if act == "next":
+            go_delta(1)
+        elif act == "term":
+            subprocess.Popen(["/usr/local/bin/cz-desktop-ctl", "launch-term"])
+        elif act == "swap":
+            sway_cmd("move right")
+            state["completed"][2] = True
+            render_lesson()
+        elif act == "tabbed":
+            state["tabbed_toggle"] = not state["tabbed_toggle"]
+            sway_cmd("layout tabbed" if state["tabbed_toggle"] else "layout splith")
+            state["completed"][3] = True
+            render_lesson()
+        elif act == "menu":
+            subprocess.Popen(["/usr/local/bin/cz-desktop-ctl", "launch-menu"])
+            state["completed"][4] = True
+            render_lesson()
+        elif act == "cheatsheet":
+            state["completed"][5] = True
+            stack.set_visible_child_name("cheatsheet")
+
+    btn_try.connect("clicked", run_try_action)
+    btn_prev.connect("clicked", lambda _b: go_delta(-1))
+    btn_next.connect("clicked", lambda _b: go_delta(1))
+    btn_close.connect("clicked", lambda _b: Gtk.main_quit())
+    btn_tab_lessons.connect("clicked", lambda _b: stack.set_visible_child_name("lessons"))
+    btn_tab_cheat.connect("clicked", lambda _b: stack.set_visible_child_name("cheatsheet"))
+
+    def on_key_press(_w, event: Gdk.EventKey) -> bool:
+        kv = event.keyval
+        if kv == Gdk.KEY_Escape or kv == Gdk.KEY_q:
+            Gtk.main_quit()
+            return True
+        if kv in (Gdk.KEY_Right, Gdk.KEY_Page_Down, Gdk.KEY_n):
+            stack.set_visible_child_name("lessons")
+            go_delta(1)
+            return True
+        if kv in (Gdk.KEY_Left, Gdk.KEY_Page_Up, Gdk.KEY_p):
+            stack.set_visible_child_name("lessons")
+            go_delta(-1)
+            return True
+        if kv in (Gdk.KEY_c, Gdk.KEY_C):
+            cur = stack.get_visible_child_name()
+            stack.set_visible_child_name("lessons" if cur == "cheatsheet" else "cheatsheet")
+            return True
+        if kv in (Gdk.KEY_a, Gdk.KEY_A):
+            toggle_autostart()
+            return True
+        return False
+
+    win.connect("key-press-event", on_key_press)
+
+    # Poll sway IPC over AF_UNIX directly (zero subprocess forks); stops once lessons 1..4 complete.
+    def poll_sway() -> bool:
+        if all(state["completed"].get(k) for k in (1, 2, 3, 4)):
+            return False
+        if stack.get_visible_child_name() == "cheatsheet":
+            return True
+        tree = sway_json("get_tree")
+        if not tree:
+            return True
+        leaves = []
+        layouts = set()
+        tutorial_focused = True
+        for n in iter_nodes(tree):
+            ntype = n.get("type")
+            lay = n.get("layout")
+            if ntype == "con" and lay in ("tabbed", "stacked"):
+                layouts.add(lay)
+            if ntype in ("con", "floating_con") and (n.get("pid") or n.get("app_id")):
+                if n.get("name") != "__i3_scratch":
+                    leaves.append(n)
+                    if n.get("app_id") == "cz-tiling-tutorial" and not n.get("focused", False):
+                        tutorial_focused = False
+                    if n.get("fullscreen_mode", 0) == 1:
+                        layouts.add("fullscreen")
+
+        changed = False
+        if len(leaves) >= 2 and not state["completed"].get(1):
+            state["completed"][1] = True
+            changed = True
+        if len(leaves) >= 2 and not tutorial_focused and not state["completed"].get(2):
+            state["completed"][2] = True
+            changed = True
+        if ("tabbed" in layouts or "stacked" in layouts or "fullscreen" in layouts) and not state["completed"].get(3):
+            state["completed"][3] = True
+            changed = True
+
+        ws_list = sway_json("get_workspaces") or []
+        if any(w.get("num", 1) != 1 for w in ws_list) and not state["completed"].get(4):
+            state["completed"][4] = True
+            changed = True
+
+        if changed:
+            render_lesson()
+        return True
+
+    render_lesson()
+    GLib.timeout_add(1200, poll_sway)
+    win.show_all()
+    Gtk.main()
+    return 0
+
+
+def main() -> int:
+    autostart = "--autostart" in sys.argv[1:]
+    if autostart:
+        if os.path.exists(DISMISS_FILE):
+            return 0
+        time.sleep(0.8)
+
+    hydrate_wayland_env()
+    if focus_existing_instance():
+        return 0
+    return run_gui()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
